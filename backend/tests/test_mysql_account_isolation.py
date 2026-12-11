@@ -219,6 +219,30 @@ def test_two_accounts_cannot_read_or_write_each_others_fitness_data():
         assert cycling.status_code == 201, cycling.json
         assert cycling.json["data"]["average_pace_min_per_km"] is None
         assert cycling.json["data"]["average_speed_kmh"] == 8.4
+
+        recent = clients[0].get("/api/fitness/history", query_string={"page": 1, "per_page": 2})
+        assert recent.status_code == 200
+        assert recent.json["data"]["total"] == 4
+        assert recent.json["data"]["total_pages"] == 2
+        assert [row["record_id"] for row in recent.json["data"]["records"]] == [
+            cycling.json["data"]["record_id"], workout_id,
+        ]
+        next_page = clients[0].get("/api/fitness/history", query_string={"page": 2, "per_page": 2})
+        assert [row["record_id"] for row in next_page.json["data"]["records"]] == [cardio_id, daily_id]
+        empty_page = clients[0].get("/api/fitness/history", query_string={"page": 3, "per_page": 2})
+        assert empty_page.json["data"]["records"] == []
+        assert empty_page.json["data"]["total"] == 4
+        filtered_page = clients[0].get("/api/fitness/history", query_string={
+            "start": base_date.isoformat(), "end": base_date.isoformat(), "page": 1, "per_page": 2,
+        })
+        assert filtered_page.json["data"]["total"] == 4
+
+        recent_workout = clients[0].get("/api/fitness/recent-workouts")
+        assert recent_workout.status_code == 200
+        assert [row["record_id"] for row in recent_workout.json["data"]] == [workout_id]
+        assert clients[1].get("/api/fitness/recent-workouts").json["data"] == []
+        assert clients[1].get("/api/fitness/history", query_string={"page": 1}).json["data"]["total"] == 0
+
         assert mutate(clients[0], "delete", f"/api/fitness/{workout_id}", {}).json["data"]["deleted"] is True
         activity_filter = clients[0].get("/api/fitness/history", query_string={
             "start": base_date.isoformat(), "end": base_date.isoformat(),
@@ -306,7 +330,9 @@ def test_two_accounts_cannot_read_or_write_each_others_fitness_data():
             "user_id": 987654321, "account_id": account_ids[1],
         })
         assert activity.status_code == 201, activity.json
-        assert len(clients[0].get("/api/fitness/history").json["data"]) == 3
+        account_a_history = clients[0].get("/api/fitness/history").json["data"]
+        assert len(account_a_history) == 4
+        assert any(row["record_id"] == activity.json["data"]["record_id"] for row in account_a_history)
         assert clients[1].get("/api/fitness/history").json["data"] == []
         summary_a = clients[0].get("/api/dashboard/summary").json["data"]
         summary_b = clients[1].get("/api/dashboard/summary").json["data"]
@@ -324,7 +350,7 @@ def test_two_accounts_cannot_read_or_write_each_others_fitness_data():
         assert summary_a["step_goal_percentage"] == pytest.approx(103.2)
         weekly_activity = clients[0].get("/api/dashboard/activity", query_string={"period": "week"}).json["data"]
         today_activity = next(row for row in weekly_activity if row["record_date"] == base_date.isoformat())
-        assert today_activity["cardio_distance_km"] == pytest.approx(6)
+        assert today_activity["cardio_distance_km"] == pytest.approx(9.5)
         profile_a = clients[0].get("/api/profile").json["data"]["profile"]
         assert profile_a["bmi_category"] == "Healthy weight"
         assert profile_a["tdee"] == pytest.approx(profile_a["bmr"] * 1.55)

@@ -19,18 +19,50 @@ def _present_record(row):
     return row
 
 
-def list_records(account_id, start=None, end=None):
-    sql = ("SELECT r.record_id,r.record_date,r.steps,r.distance,r.workout_minutes,r.calories_burned,"
-           "r.record_type,r.activity_type,r.workout_category,r.workout_name,r.notes "
-           "FROM fitness_records r JOIN users u ON u.user_id=r.user_id WHERE u.account_id=%s")
+def _record_filters(account_id, start=None, end=None, record_type=None):
+    where = "u.account_id=%s"
     args = [account_id]
     if start:
-        sql += " AND r.record_date >= %s"; args.append(start)
+        where += " AND r.record_date >= %s"; args.append(start)
     if end:
-        sql += " AND r.record_date <= %s"; args.append(end)
-    sql += " ORDER BY r.record_date DESC,r.record_id DESC"
+        where += " AND r.record_date <= %s"; args.append(end)
+    if record_type:
+        where += " AND r.record_type=%s"; args.append(record_type)
+    return where, args
+
+
+def list_records(account_id, start=None, end=None, page=None, per_page=50):
+    where, args = _record_filters(account_id, start, end)
+    sql = ("SELECT r.record_id,r.record_date,r.steps,r.distance,r.workout_minutes,r.calories_burned,"
+           "r.record_type,r.activity_type,r.workout_category,r.workout_name,r.notes "
+           "FROM fitness_records r JOIN users u ON u.user_id=r.user_id WHERE " + where)
+    count = None
     with connection() as (_, cur):
-        cur.execute(sql, tuple(args))
+        if page is not None:
+            cur.execute("SELECT COUNT(*) total FROM fitness_records r JOIN users u ON u.user_id=r.user_id WHERE " + where, tuple(args))
+            count = int(cur.fetchone()["total"])
+            sql += " ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s OFFSET %s"
+            query_args = (*args, per_page, (page - 1) * per_page)
+        else:
+            sql += " ORDER BY r.record_date DESC,r.record_id DESC"
+            query_args = tuple(args)
+        cur.execute(sql, query_args)
+        rows = cur.fetchall()
+    records = [_present_record(row) for row in rows]
+    if page is None:
+        return records
+    return {"records": records, "page": page, "per_page": per_page,
+            "total": count, "total_pages": (count + per_page - 1) // per_page}
+
+
+def recent_workouts(account_id, start=None, end=None, limit=4):
+    where, args = _record_filters(account_id, start, end, record_type="workout")
+    sql = ("SELECT r.record_id,r.record_date,r.steps,r.distance,r.workout_minutes,r.calories_burned,"
+           "r.record_type,r.activity_type,r.workout_category,r.workout_name,r.notes "
+           "FROM fitness_records r JOIN users u ON u.user_id=r.user_id WHERE " + where +
+           " ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s")
+    with connection() as (_, cur):
+        cur.execute(sql, (*args, limit))
         rows = cur.fetchall()
     return [_present_record(row) for row in rows]
 

@@ -429,3 +429,5 @@ footer{padding:18px 0 22px}
   .dashboard-period-note{font-size:9px}
   .dashboard-trends-grid .chart-controls{align-items:flex-start;flex-direction:column}
 }
+
+.history-pagination{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:12px;margin-top:8px;border-top:1px solid #29322a}.history-pagination span{margin-right:auto;color:#89948a;font-size:10px}.history-pagination .button{padding:7px 10px;font-size:10px}

@@ -1,13 +1,167 @@
-# FitTrack – Fitness & Health Tracker
+# FitTrack – Full-Stack Fitness & Health Tracker
 
-FitTrack contains two applications:
+**Live Demo:** [https://fittrack-pulse.vercel.app](https://fittrack-pulse.vercel.app)
+**GitHub Repository:** [https://github.com/bharadwaja488/FitTrack](https://github.com/bharadwaja488/FitTrack)
 
-- **Python/MySQL console application:** the original command-line program in `main.py` and `database.py` for managing users and fitness records. Its features and source are preserved below.
-- **Flask/React web application:** a personal account-based app for goals, health metrics, activity tracking, history, and account settings. See [README_WEB.md](README_WEB.md) for web setup and configuration.
+FitTrack is a full-stack personal fitness and health tracking web application built with **React 18**, **Flask**, and **MySQL / TiDB Cloud**. It enables users to manage their health baseline (BMI, BMR, TDEE), set fitness goals, log daily steps, cardio, and workouts, track weight trends, and review paginated activity history with strict account-level data isolation.
 
-## Original console application
+> **Note:** This repository also preserves the original Python/MySQL console application (`main.py` and `database.py`) in the [Original Console Application](#original-console-application) section below. For detailed web-only setup notes, see [README_WEB.md](README_WEB.md).
 
-## Features
+---
+
+## Screenshots
+
+| Landing Page | Overview Dashboard |
+| :---: | :---: |
+| ![FitTrack Landing](artifacts/ui-refinement/fittrack-landing.png) | ![FitTrack Overview](artifacts/ui-refinement/fittrack-overview.png) |
+
+---
+
+## Key Features
+
+- **Account Authentication & Onboarding:** Email/password registration and login, plus guided profile onboarding (age, gender, height, weight, activity level).
+- **Health Baseline Calculations:** Automatic calculation of **BMI** (with category), **BMR** (Mifflin-St Jeor equation), and **TDEE** (activity-level multipliers).
+- **Fitness Goals:** Supports **Weight Loss**, **Maintenance**, **Weight Gain**, and **Muscle Building** with calorie target confirmation and automatic goal completion tracking.
+- **Activity Tracking:** Log daily steps, cardio sessions (walking, running, jogging, cycling with pace/speed calculation), and named workouts.
+- **Weight Tracking:** Log timestamped weight entries, view weekly/monthly weight trends, and keep profile weight synchronized.
+- **Paginated History & Filtering:** Bounded pagination and date-range filtering on activity history.
+- **Account Settings:** Profile updates, password management, and account deletion.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 18, Vite, JavaScript (JSX), Tailwind CSS, React Router, Axios, Recharts, Framer Motion, Lucide React |
+| **Backend** | Python, Flask, Flask-CORS, Authlib, Argon2-cffi, Flask-Limiter, Gunicorn, MySQL Connector/Python |
+| **Database & Cache** | MySQL 8 (local/integration), TiDB Cloud Serverless (production MySQL-compatible), Upstash Redis (rate limiting) |
+| **Testing** | Pytest, Node.js native test runner (`node --test`), Playwright |
+| **Deployment** | Vercel (Frontend + `/api` proxy), Render (Backend), TiDB Cloud, Upstash, cron-job.org (keep-alive) |
+
+---
+
+## System Architecture
+
+```text
+Browser
+  │
+  ▼
+Vercel (React 18 + Vite SPA)
+  │  /api/* rewrite proxy
+  ▼
+Render (Gunicorn + Flask API) ──▶ Upstash Redis (Rate Limiting)
+  │
+  ▼
+TiDB Cloud Serverless (MySQL-compatible, TLS)
+```
+
+- **Same-Origin API Proxy:** Vercel rewrites `/api/:path*` to the Render backend, avoiding cross-origin cookie issues.
+- **Layered Backend:** Routes (`backend/app/routes/`) → Services (`backend/app/services/`) → Database context manager (`backend/app/database.py`).
+
+---
+
+## Authentication & Security
+
+- **Password Hashing:** Argon2id (`argon2-cffi`).
+- **Session Security:** Signed Flask `HttpOnly`, `Secure`, `SameSite` session cookies with `session_version` revocation.
+- **CSRF Protection:** `X-CSRF-Token` header validation on state-changing requests.
+- **Rate Limiting:** `Flask-Limiter` backed by Upstash Redis.
+- **Account-Level Data Isolation:** All queries derive `account_id` strictly from the authenticated session (`g.account_id`), ignoring any client-supplied `account_id` or `user_id`.
+
+---
+
+## Database Design & Migrations
+
+- **Core Tables:** `accounts`, `users` (personal profiles), `fitness_records`, `fitness_goals`, `weight_records`, and `schema_migrations`.
+- **Migrations:** Ordered SQL migrations in `backend/migrations/` executed via `backend/migrate.py` with schema-version tracking and idempotency checks.
+- *(Legacy nutrition migrations remain in history for schema compatibility; nutrition UI/routes have been removed.)*
+
+---
+
+## Local Setup Instructions
+
+### 1. Backend Setup
+```powershell
+cd E:\My_Projects\FitTrack
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
+copy .env.example .env
+# Edit .env with your local MySQL credentials and SECRET_KEY
+python backend\migrate.py
+python backend\run.py
+```
+
+### 2. Frontend Setup
+```powershell
+cd E:\My_Projects\FitTrack\frontend
+npm install
+npm run dev
+```
+
+---
+
+## Environment Variables (Template)
+
+Never commit `.env` or real credentials. Use `.env.example` as your template:
+
+| Variable | Purpose | Example Placeholder |
+| :--- | :--- | :--- |
+| `FITTRACK_ENV` | Environment mode (`development` / `production`) | `development` |
+| `SECRET_KEY` | Flask session signing key | `replace-with-strong-random-key` |
+| `DB_HOST` | MySQL / TiDB hostname | `127.0.0.1` |
+| `DB_PORT` | Database port (`3306` local, `4000` TiDB) | `3306` |
+| `DB_NAME` | Database name | `fittrack` |
+| `DB_USER` | Database username | `your_db_user` |
+| `DB_PASSWORD` | Database password | `your_db_password` |
+| `RATELIMIT_STORAGE_URI` | Redis URL for rate limiting | `rediss://default:password@host:port` |
+| `FRONTEND_URL` / `FRONTEND_ORIGINS` | Allowed frontend origin(s) | `http://localhost:5173` |
+| `RENDER_API_ORIGIN` | Backend HTTPS origin for Vercel proxy | `https://your-backend.onrender.com` |
+
+---
+
+## Testing & Verified Results
+
+### Run Backend Tests
+```powershell
+cd E:\My_Projects\FitTrack\backend
+..\.venv\Scripts\python.exe -m pytest -q
+```
+- **Verified:** `344 passed, 1 skipped` (the 1 skipped test is the opt-in live MySQL integration test).
+- **Live MySQL 8.0.46 Account-Isolation Integration Test** (`backend/tests/test_mysql_account_isolation.py::test_two_accounts_cannot_read_or_write_each_others_fitness_data`): **1 passed** (executed with `FITTRACK_RUN_DB_TESTS=1` against `fittrack_test_local`).
+
+### Run Frontend Tests & Build
+```powershell
+cd E:\My_Projects\FitTrack\frontend
+npm test
+npm run build
+```
+- **Frontend Unit Tests:** `19 passed, 0 failed`.
+- **Production Build:** `vite build` passed.
+
+---
+
+## Deployment Architecture
+
+- **Frontend:** Vercel (`frontend/vercel.ts` + `frontend/vercelConfig.js`)
+- **Backend:** Render (`render.yaml`, Gunicorn WSGI)
+- **Database:** TiDB Cloud Serverless (TLS-verified)
+- **Rate Limiting:** Upstash Redis (`rediss://`)
+- **Keep-Alive:** `cron-job.org` periodic health check on `/api/health`
+
+---
+
+## Future Improvements
+
+- Automated CI/CD workflow (GitHub Actions) for running backend and frontend test suites on pull requests.
+- Optional email-based password reset delivery once an SMTP provider is configured.
+
+---
+
+## Original Console Application
+
+### Features
 
 - Add a new user
 - View all users
@@ -22,49 +176,25 @@ FitTrack contains two applications:
 - Basic input validation
 - MySQL database integration
 
-## Technologies Used
+### Technologies Used
 
 - Python
 - MySQL
 - MySQL Connector for Python
 - python-dotenv
 
-## Database
+### Database
 
 FitTrack uses MySQL to store user information and fitness records.
 
-### Tables
+#### Tables
 
-#### users
-
-Stores:
-
-- User ID
-- Name
-- Age
-- Gender
-- Height
-- Weight
-- BMI
-- Estimated daily calories
-
-#### fitness_records
-
-Stores:
-
-- Record ID
-- User ID
-- Record date
-- Steps
-- Distance
-- Workout minutes
-- Calories burned
+- **users:** User ID, Name, Age, Gender, Height, Weight, BMI, Estimated daily calories
+- **fitness_records:** Record ID, User ID, Record date, Steps, Distance, Workout minutes, Calories burned
 
 The `user_id` connects fitness records with the corresponding user.
 
-## Original console project structure
-
-The current repository also contains `backend/` (Flask API and migrations), `frontend/` (React/Vite), and `README_WEB.md`. The real `.env` is local configuration and must not be committed; `.env.example` is the safe local template.
+### Original Console Project Structure
 
 ```text
 FitTrack/
@@ -75,3 +205,4 @@ FitTrack/
 ├── README.md
 ├── requirements.txt
 └── .env
+```

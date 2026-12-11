@@ -5,7 +5,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthProvider, useAuth } from './AuthContext'
 import ActivityTracking from './ActivityTracking'
-import { API_BASE, addWeight, authApi, changePassword, createFitness, deleteAccount, deleteWeight, getActivity, getFitness, getGoal, getProfile, getSummary, getWeightHistory, saveGoal, saveProfile, setGoalStatus, updateWeight } from './services/api'
+import { API_BASE, addWeight, authApi, changePassword, createFitness, deleteAccount, deleteWeight, getActivity, getFitness, getGoal, getProfile, getRecentWorkouts, getSummary, getWeightHistory, saveGoal, saveProfile, setGoalStatus, updateWeight } from './services/api'
 import { finiteDisplay, isIsoDate, isRecord, isRecordArray, loadDashboardSection } from './dashboardSections'
 import { beginSubmission, finishSubmission } from './submissionGuard'
 
@@ -140,15 +140,16 @@ function Dashboard() {
   const [summaryState, setSummaryState] = useState({ data: null, loading: true, error: '' })
   const [activityState, setActivityState] = useState({ data: null, loading: true, error: '' })
   const [fitnessState, setFitnessState] = useState({ data: null, loading: true, error: '' })
+  const [workoutsState, setWorkoutsState] = useState({ data: null, loading: true, error: '' })
   const [goalState, setGoalState] = useState({ data: null, loading: true, error: '' })
   const [period, setPeriod] = useState('week')
   const [metric, setMetric] = useState('steps')
-  const requestIds = useRef({ summary: 0, activity: 0, fitness: 0, goal: 0 })
+  const requestIds = useRef({ summary: 0, activity: 0, fitness: 0, workouts: 0, goal: 0 })
   const { account } = useAuth()
 
   const requestSection = useCallback(async (key, request, validate, unavailableMessage, setState) => {
     const requestId = ++requestIds.current[key]
-    setState({ data: null, loading: true, error: '' })
+    setState(current => ({ ...current, loading: true, error: '' }))
     const result = await loadDashboardSection(request, validate, unavailableMessage)
     if (requestIds.current[key] === requestId) setState(result)
   }, [])
@@ -160,13 +161,19 @@ function Dashboard() {
     'activity', () => getActivity(period), isRecordArray, 'Activity trend response was unavailable.', setActivityState,
   ), [period, requestSection])
   const loadFitness = useCallback(() => requestSection(
-    'fitness', getFitness, isRecordArray, 'Recent activity response was unavailable.', setFitnessState,
+    'fitness', async () => {
+      const response = await getFitness({ page: 1, per_page: 4 })
+      return { data: response.data?.records }
+    }, isRecordArray, 'Recent activity response was unavailable.', setFitnessState,
+  ), [requestSection])
+  const loadWorkouts = useCallback(() => requestSection(
+    'workouts', getRecentWorkouts, isRecordArray, 'Recent workouts response was unavailable.', setWorkoutsState,
   ), [requestSection])
   const loadGoal = useCallback(() => requestSection(
     'goal', getGoal, isRecord, 'Weight progress response was unavailable.', setGoalState,
   ), [requestSection])
 
-  useEffect(() => { loadSummary(); loadFitness(); loadGoal() }, [loadSummary, loadFitness, loadGoal])
+  useEffect(() => { loadSummary(); loadFitness(); loadWorkouts(); loadGoal() }, [loadSummary, loadFitness, loadWorkouts, loadGoal])
   useEffect(() => { loadActivity() }, [loadActivity])
 
   const summary = summaryState.data
@@ -196,7 +203,7 @@ function Dashboard() {
   const currentWeight = goalData?.current_weight_kg
   const weightHistoryCount = Number.isFinite(Number(progress?.history_count)) ? Number(progress.history_count) : 0
   const weeklyWeightChange = progress?.weekly_weight_change_kg
-  const recentWorkouts = recent.filter(row => row.record_type === 'workout').slice(0, 3)
+  const recentWorkouts = workoutsState.data || []
   const firstName = account?.full_name?.trim().split(/\s+/)[0] || 'there'
   const activityNote = summary?.activity_level_label
     ? `${summary.activity_level_label} · ×${finiteDisplay(summary?.activity_multiplier, 2)}`
@@ -269,10 +276,10 @@ function Dashboard() {
           : fitnessState.error
             ? <DashboardSectionMessage error={fitnessState.error} onRetry={loadFitness}/>
             : recent.length ? <div className="dashboard-recent-list">{recent.slice(0,4).map((row,index)=><article key={row.record_id ?? `${row.record_date || 'record'}-${index}`}><span className="dashboard-recent-icon">{row.record_type==='workout'?<Dumbbell size={15}/>:row.record_type==='cardio'?<Bike size={15}/>:<Footprints size={15}/>}</span><div><b>{row.record_type==='workout'?row.workout_name||'Workout':row.record_type==='cardio'?`${row.activity_type||'Cardio'} session`:'Daily steps'}</b><small>{isIsoDate(row.record_date) ? new Date(`${row.record_date}T12:00:00`).toLocaleDateString('en',{month:'short',day:'numeric'}) : 'Date unavailable'} · {row.record_type==='daily'?`${finiteDisplay(row.steps)} steps`:row.workout_minutes==null?'Duration not recorded':`${finiteDisplay(row.workout_minutes)} min`}</small></div></article>)}</div> : <Empty icon={Activity} title="No recent activity" copy="No recent records yet." action={<Link className="text-link" to="/app/history">View history <ArrowRight size={14}/></Link>}/>}</section>
-        <section className="panel recent-workouts-panel dashboard-workouts"><div className="panel-heading"><div><span className="muted-label">RECENT SESSIONS</span><h2>Recent workouts</h2></div><Link to="/app/activity" className="text-link">Log a workout <ArrowUpRight size={14}/></Link></div>{fitnessState.loading
+        <section className="panel recent-workouts-panel dashboard-workouts"><div className="panel-heading"><div><span className="muted-label">RECENT SESSIONS</span><h2>Recent workouts</h2></div><Link to="/app/activity" className="text-link">Log a workout <ArrowUpRight size={14}/></Link></div>{workoutsState.loading
           ? <DashboardSectionMessage loading>Loading recent workouts…</DashboardSectionMessage>
-          : fitnessState.error
-            ? <DashboardSectionMessage error={fitnessState.error} onRetry={loadFitness}/>
+          : workoutsState.error
+            ? <DashboardSectionMessage error={workoutsState.error} onRetry={loadWorkouts}/>
             : recentWorkouts.length?<div className="dashboard-workout-list">{recentWorkouts.map((row,index)=><article key={row.record_id ?? `workout-${index}`}><span className="dashboard-recent-icon"><Dumbbell size={15}/></span><div><b>{row.workout_name||'Workout'}</b><small>{row.workout_category?.replaceAll('_',' ')||'Workout'} · {row.workout_minutes == null ? '—' : finiteDisplay(row.workout_minutes)} min · {isIsoDate(row.record_date) ? row.record_date : 'Date unavailable'}</small></div></article>)}</div>:<Empty icon={Dumbbell} title="No workouts recorded" copy="No recorded sessions yet." action={<Link className="text-link" to="/app/activity">Open workouts <ArrowRight size={14}/></Link>}/>}</section>
       </div>
     </section>
@@ -831,16 +838,29 @@ function GoalsWeight({ notify }) {
 function MyHistory() {
   const [rows, setRows] = useState([])
   const [range, setRange] = useState({ start: '', end: '' })
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const requestId = useRef(0)
   const load = useCallback(() => {
+    const currentRequest = ++requestId.current
     setLoading(true)
-    getFitness(range)
-      .then(response => { setRows(response.data); setError('') })
-      .catch(requestError => setError(requestError.message))
-      .finally(() => setLoading(false))
-  }, [range])
-  useEffect(() => { load() }, [load])
+    getFitness({ ...range, page, per_page: 50 })
+      .then(response => {
+        if (requestId.current !== currentRequest) return
+        const data = response.data
+        if (!Array.isArray(data?.records)) throw new Error('Activity history response was unavailable.')
+        setRows(data.records); setTotal(data.total); setTotalPages(data.total_pages); setError('')
+      })
+      .catch(requestError => { if (requestId.current === currentRequest) setError(requestError.message) })
+      .finally(() => { if (requestId.current === currentRequest) setLoading(false) })
+  }, [range, page])
+  useEffect(() => {
+    load()
+    return () => { requestId.current += 1 }
+  }, [load])
   const chart = rows.slice().reverse().map(row => ({
     ...row,
     day: new Date(`${row.record_date}T12:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric' }),
@@ -851,13 +871,13 @@ function MyHistory() {
         action={<Link to="/app/activity" className="button button-primary"><Plus size={15} /> Log activity</Link>} />
       <div className="filter-bar panel">
         <div className="filter-title"><CalendarDays size={16} /> Filter your history</div>
-        <label>From<input type="date" value={range.start} onChange={event => setRange({ ...range, start: event.target.value })} /></label>
-        <label>To<input type="date" value={range.end} onChange={event => setRange({ ...range, end: event.target.value })} /></label>
-        <button className="text-link" onClick={() => setRange({ start: '', end: '' })}>Clear</button>
+        <label>From<input type="date" value={range.start} onChange={event => { setPage(1); setRange({ ...range, start: event.target.value }) }} /></label>
+        <label>To<input type="date" value={range.end} onChange={event => { setPage(1); setRange({ ...range, end: event.target.value }) }} /></label>
+        <button className="text-link" onClick={() => { setPage(1); setRange({ start: '', end: '' }) }}>Clear</button>
       </div>
       {error && <div className="form-error" role="alert">{error} <button className="text-link" onClick={load}>Try again</button></div>}
       <section className="panel history-chart">
-        <div className="panel-heading"><div><span className="muted-label">PERSONAL TREND</span><h2>Steps per day</h2></div><span className="muted-label">{loading || error ? '—' : `${rows.length} ENTRIES`}</span></div>
+        <div className="panel-heading"><div><span className="muted-label">PERSONAL TREND</span><h2>Steps per day</h2></div><span className="muted-label">{loading || error ? '—' : `${total} ENTRIES`}</span></div>
         {loading
           ? <div className="loading-panel"><span className="spinner" /> Loading your activity trend…</div>
           : error
@@ -869,6 +889,7 @@ function MyHistory() {
       <section className="panel records-panel">
         <div className="panel-heading"><div><span className="muted-label">YOUR ACTIVITY</span><h2>History</h2></div></div>
         {loading ? <div className="loading-panel"><span className="spinner" /> Loading your history…</div> : error ? <p className="dashboard-note">Activity records are unavailable until the request succeeds.</p> : <Records rows={rows} />}
+        {totalPages > 1 && <div className="history-pagination"><span>{total} records · page {page} of {totalPages}</span><button className="button button-ghost" disabled={page <= 1 || loading} onClick={() => setPage(value => value - 1)}>Previous</button><button className="button button-ghost" disabled={page >= totalPages || loading} onClick={() => setPage(value => value + 1)}>Next</button></div>}
       </section>
     </div>
   )

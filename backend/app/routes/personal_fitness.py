@@ -3,7 +3,7 @@ from flask import Blueprint, g, jsonify, request
 
 from ..auth import login_required
 from ..services.personal_fitness_service import (
-    add_record, delete_record, get_step_goal, list_records, set_step_goal, update_record,
+    add_record, delete_record, get_step_goal, list_records, recent_workouts, set_step_goal, update_record,
 )
 from ..utils.validators import body_json, record_values, step_goal_value
 
@@ -27,7 +27,20 @@ def records():
     start, end = date_filter("start"), date_filter("end")
     if start and end and start > end:
         raise ValueError("Start date must be on or before end date.")
-    return list_records(g.account["account_id"], start, end)
+    if not any(key in request.args for key in ("page", "per_page", "limit")):
+        return list_records(g.account["account_id"], start, end)
+    def positive_integer(key, default):
+        raw = request.args.get(key, default)
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be a positive integer.")
+        if value < 1:
+            raise ValueError(f"{key} must be a positive integer.")
+        return value
+    page = positive_integer("page", 1)
+    per_page = min(positive_integer("per_page", request.args.get("limit", 50)), 100)
+    return list_records(g.account["account_id"], start, end, page, per_page)
 
 
 @bp.get("/fitness")
@@ -40,6 +53,15 @@ def fitness():
 @login_required
 def history():
     return jsonify({"data": records()})
+
+
+@bp.get("/fitness/recent-workouts")
+@login_required
+def latest_workouts():
+    start, end = date_filter("start"), date_filter("end")
+    if start and end and start > end:
+        raise ValueError("Start date must be on or before end date.")
+    return jsonify({"data": recent_workouts(g.account["account_id"], start, end)})
 
 
 @bp.post("/fitness")
