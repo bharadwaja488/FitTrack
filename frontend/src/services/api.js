@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { shouldClearAuthentication, shouldRetryRequest, toApiError } from '../apiErrors'
 import { SESSION_RESTORE_TIMEOUT } from '../sessionRestoration'
+import { getRecentWorkoutsWithFallback, normalizeFitnessHistoryResponse } from '../fitnessApi'
 
 export const API_BASE = import.meta.env.PROD
   ? '/api'
@@ -60,8 +61,14 @@ export const updateWeight = (recordId, data) => api.put(`/weight/${recordId}`, d
 export const deleteWeight = recordId => api.delete(`/weight/${recordId}`)
 export const getSummary = () => api.get('/dashboard/summary')
 export const getActivity = period => api.get('/dashboard/activity', { params: { period } })
-export const getFitness = params => api.get('/fitness/history', { params })
-export const getRecentWorkouts = params => api.get('/fitness/recent-workouts', { params })
+export const getFitness = async params => normalizeFitnessHistoryResponse(
+  await api.get('/fitness/history', { params }), params,
+)
+export const getRecentWorkouts = params => getRecentWorkoutsWithFallback(
+  params,
+  requestParams => api.get('/fitness/recent-workouts', { params: requestParams }),
+  requestParams => api.get('/fitness/history', { params: requestParams }),
+)
 export const createFitness = data => api.post('/fitness', data)
 export const updateFitness = (recordId, data) => api.put(`/fitness/${recordId}`, data)
 export const deleteFitness = recordId => api.delete(`/fitness/${recordId}`)
