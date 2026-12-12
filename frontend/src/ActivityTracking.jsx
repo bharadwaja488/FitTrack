@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Activity, Bike, Dumbbell, Flame, Footprints, Pencil, Plus, Target, Timer, Trash2 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { createFitness, deleteFitness, getActivity, getFitness, getSummary, saveDailyStepGoal, updateFitness } from './services/api'
+import { createFitness, deleteFitness, getActivity, getFitness, getRecentWorkouts, getSummary, saveDailyStepGoal, updateFitness } from './services/api'
 import { beginSubmission, finishSubmission } from './submissionGuard'
 
 const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: .25 } }
@@ -44,61 +44,121 @@ export default function ActivityTracking({ notify }) {
   const [form, setForm] = useState(blankForm())
   const [editingId, setEditingId] = useState(null)
   const [range, setRange] = useState({ start: daysAgo(6), end: today() })
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(0)
+  const [totalRecords, setTotalRecords] = useState(0)
+  const [recentWorkouts, setRecentWorkouts] = useState([])
+  const [workoutsLoading, setWorkoutsLoading] = useState(true)
+  const [historyRefreshing, setHistoryRefreshing] = useState(false)
   const [records, setRecords] = useState([])
   const [weekly, setWeekly] = useState([])
   const [summary, setSummary] = useState(null)
+  const [summaryLoading, setSummaryLoading] = useState(true)
+  const [weeklyLoading, setWeeklyLoading] = useState(true)
   const [stepGoal, setStepGoal] = useState('')
   const [savingGoal, setSavingGoal] = useState(false)
   const [trend, setTrend] = useState('steps')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [loadErrors, setLoadErrors] = useState({ summary: '', weekly: '', history: '', workouts: '' })
   const submissionLock = useRef(false)
+  const historyLoaded = useRef(false)
+  const historyRequestId = useRef(0)
+  const workoutsRequestId = useRef(0)
 
   const load = useCallback(async () => {
-    setLoading(true)
+    const requestId = ++historyRequestId.current
+    setLoading(!historyLoaded.current)
+    setHistoryRefreshing(true)
     setError('')
-    const results = await Promise.allSettled([
-      getSummary(), getActivity('week'), getFitness(range),
-    ])
+    const result = await Promise.allSettled([getFitness({ ...range, page, per_page: 25 })])
+    if (requestId !== historyRequestId.current) return
     const failures = []
-    const [summaryResult, weeklyResult, recordsResult] = results
-
-    if (summaryResult.status === 'fulfilled') {
-      const data = summaryResult.value?.data
-      const validSummary = data && typeof data === 'object' && !Array.isArray(data)
-      setSummary(validSummary ? data : null)
-      setStepGoal(validSummary && data.daily_step_goal != null ? String(data.daily_step_goal) : '')
-      if (!validSummary) failures.push('The activity summary response was unavailable.')
-    } else {
-      failures.push(summaryResult.reason?.message || 'Could not load the activity summary.')
-      setSummary(null)
-    }
-
-    if (weeklyResult.status === 'fulfilled') {
-      const data = weeklyResult.value?.data
-      setWeekly(Array.isArray(data) ? data.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [])
-      if (data != null && !Array.isArray(data)) failures.push('The weekly activity response was invalid.')
-    } else {
-      failures.push(weeklyResult.reason?.message || 'Could not load the weekly activity trend.')
-      setWeekly([])
-    }
+    const [recordsResult] = result
 
     if (recordsResult.status === 'fulfilled') {
       const data = recordsResult.value?.data
-      setRecords(Array.isArray(data) ? data.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [])
-      if (data != null && !Array.isArray(data)) failures.push('The activity history response was invalid.')
+      const rows = data?.records
+      setRecords(Array.isArray(rows) ? rows.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [])
+      setTotalPages(Number.isInteger(data?.total_pages) ? data.total_pages : 0)
+      setTotalRecords(Number.isInteger(data?.total) ? data.total : 0)
+      if (!Array.isArray(rows)) failures.push('The activity history response was invalid.')
     } else {
       failures.push(recordsResult.reason?.message || 'Could not load activity history.')
       setRecords([])
     }
 
-    const message = failures.join(' ')
-    setError(message)
+    setLoadErrors(current => ({ ...current, history: failures.join(' ') }))
+    historyLoaded.current = true
+    setHistoryRefreshing(false)
     setLoading(false)
+  }, [range, page])
+
+  const loadRecentWorkouts = useCallback(async () => {
+    const requestId = ++workoutsRequestId.current
+    setWorkoutsLoading(true)
+    try {
+      const response = await getRecentWorkouts(range)
+      if (requestId !== workoutsRequestId.current) return
+      if (!Array.isArray(response?.data)) throw new Error('Recent workouts response was unavailable.')
+      setRecentWorkouts(response.data)
+      setLoadErrors(current => ({ ...current, workouts: '' }))
+    } catch (requestError) {
+      if (requestId === workoutsRequestId.current) {
+        setRecentWorkouts([])
+        setLoadErrors(current => ({ ...current, workouts: requestError.message || 'Could not load recent workouts.' }))
+      }
+    } finally {
+      if (requestId === workoutsRequestId.current) setWorkoutsLoading(false)
+    }
   }, [range])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { historyRequestId.current += 1 }
+  }, [load])
+  useEffect(() => {
+    loadRecentWorkouts()
+    return () => { workoutsRequestId.current += 1 }
+  }, [loadRecentWorkouts])
+
+  const loadMetrics = useCallback(async () => {
+    setSummaryLoading(true)
+    setWeeklyLoading(true)
+    const summaryTask = getSummary().then(response => {
+      const data = response?.data
+      const valid = data && typeof data === 'object' && !Array.isArray(data)
+      setSummary(valid ? data : null)
+      setStepGoal(valid && data.daily_step_goal != null ? String(data.daily_step_goal) : '')
+      setLoadErrors(current => ({ ...current, summary: valid ? '' : 'The activity summary response was unavailable.' }))
+    }).catch(requestError => {
+      setSummary(null)
+      setLoadErrors(current => ({ ...current, summary: requestError.message || 'Could not load the activity summary.' }))
+    }).finally(() => setSummaryLoading(false))
+    const weeklyTask = getActivity('week').then(response => {
+      const data = response?.data
+      const valid = Array.isArray(data)
+      setWeekly(valid ? data.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [])
+      setLoadErrors(current => ({ ...current, weekly: valid ? '' : 'The weekly activity response was invalid.' }))
+    }).catch(requestError => {
+      setWeekly([])
+      setLoadErrors(current => ({ ...current, weekly: requestError.message || 'Could not load the weekly activity trend.' }))
+    }).finally(() => setWeeklyLoading(false))
+    await Promise.all([summaryTask, weeklyTask])
+  }, [])
+
+  useEffect(() => { loadMetrics() }, [loadMetrics])
+
+  const pageError = [error, loadErrors.summary, loadErrors.weekly, loadErrors.history, loadErrors.workouts].filter(Boolean).join(' ')
+  const refreshActivity = useCallback(async () => {
+    if (page !== 1) {
+      setPage(1)
+      await Promise.all([loadMetrics(), loadRecentWorkouts()])
+      return
+    }
+    await Promise.all([loadMetrics(), load(), loadRecentWorkouts()])
+  }, [load, loadMetrics, loadRecentWorkouts, page])
 
   const weeklyTotals = useMemo(() => weekly.reduce((totals, row) => ({
     steps: totals.steps + finiteNumber(row.steps),
@@ -117,7 +177,6 @@ export default function ActivityTracking({ notify }) {
   const steps = summary?.steps_today == null ? null : finiteNumber(summary.steps_today)
   const goal = summary?.daily_step_goal
   const completion = summary?.step_goal_percentage
-  const recentWorkouts = records.filter(row => row.record_type === 'workout').slice(0, 4)
 
   const changeType = record_type => {
     setForm({ ...blankForm(record_type), record_date: form.record_date })
@@ -147,7 +206,7 @@ export default function ActivityTracking({ notify }) {
         notify?.('Activity record saved')
       }
       cancelEdit()
-      await load()
+      await refreshActivity()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -178,7 +237,7 @@ export default function ActivityTracking({ notify }) {
       await deleteFitness(row.record_id)
       notify?.('Activity record deleted')
       if (editingId === row.record_id) cancelEdit()
-      await load()
+      await refreshActivity()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -195,7 +254,7 @@ export default function ActivityTracking({ notify }) {
     try {
       await saveDailyStepGoal(Number(stepGoal))
       notify?.('Daily step goal saved')
-      await load()
+      await loadMetrics()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -214,13 +273,12 @@ export default function ActivityTracking({ notify }) {
   return <div className="page-wrap activity-page">
     <div className="page-heading" {...enter}><div><span className="eyebrow">YOUR DAILY MOVEMENT</span><h1>Activity Tracking</h1><p>Manually record daily steps, cardio sessions and workouts. FitTrack does not detect activity automatically.</p></div></div>
 
-    {error && <div className="form-error page-error" role="alert">{error} <button className="text-link" onClick={load}>Try again</button></div>}
-    {loading && <div className="loading-panel"><span className="spinner" /> Loading activity records…</div>}
-    {!loading && <>
+    {pageError && <div className="form-error page-error" role="alert">{pageError} <button className="text-link" onClick={() => { load(); loadMetrics(); loadRecentWorkouts() }}>Try again</button></div>}
+    <>
       <section className="activity-overview">
         <article className="panel step-progress-panel">
           <div className="panel-heading"><div><span className="muted-label">TODAY</span><h2>Steps versus goal</h2></div><span className="stat-icon lime"><Footprints size={17} /></span></div>
-          <div className="step-count"><strong>{steps == null || !Number.isFinite(steps) ? '—' : steps.toLocaleString()}</strong><span>steps completed</span></div>
+          <div className="step-count"><strong>{summaryLoading || steps == null || !Number.isFinite(steps) ? '—' : steps.toLocaleString()}</strong><span>steps completed</span></div>
           {goal == null ? <p className="activity-note">Set a daily step goal to see remaining steps and completion.</p> : <>
             <div className="step-track" role="progressbar" aria-label="Daily step goal progress" aria-valuenow={Math.min(Number(completion || 0), 100)} aria-valuemin="0" aria-valuemax="100"><span style={{ width: `${Math.min(Number(completion || 0), 100)}%` }} /></div>
             <div className="step-progress-meta"><span>{summary?.step_goal_percentage == null ? '—' : `${Number(completion).toLocaleString()}% complete`}</span><span>{summary?.steps_remaining == null ? '— remaining' : `${Number(summary.steps_remaining).toLocaleString()} remaining`} · goal {Number(goal).toLocaleString()}</span></div>
@@ -228,10 +286,10 @@ export default function ActivityTracking({ notify }) {
           <form className="step-goal-form" onSubmit={saveGoal}><label htmlFor="daily-step-goal">Daily step goal</label><input id="daily-step-goal" type="number" min="1" max="100000" step="1" value={stepGoal} onChange={event => setStepGoal(event.target.value)} placeholder="Set your goal" required/><button className="button button-primary" disabled={savingGoal || !stepGoal}>{savingGoal ? 'Saving…' : 'Save goal'}</button></form>
         </article>
         <div className="stats-grid activity-stats">
-          <Metric icon={Footprints} label="THIS WEEK · STEPS" value={weeklyTotals.steps.toLocaleString()} note="Daily records over the last 7 days" />
-          <Metric icon={Bike} label="THIS WEEK · CARDIO" value={weeklyTotals.distance.toFixed(1)} unit=" km" note="Walking, running, jogging and cycling" />
-          <Metric icon={Timer} label="THIS WEEK · DURATION" value={weeklyTotals.minutes.toLocaleString()} unit=" min" note="Recorded exercise time" />
-          <Metric icon={Flame} label="THIS WEEK · EXERCISE" value={Math.round(weeklyTotals.calories).toLocaleString()} unit=" kcal" note="Manually recorded; no calorie estimates" />
+          <Metric icon={Footprints} label="THIS WEEK · STEPS" value={weeklyLoading ? '—' : weeklyTotals.steps.toLocaleString()} note="Daily records over the last 7 days" />
+          <Metric icon={Bike} label="THIS WEEK · CARDIO" value={weeklyLoading ? '—' : weeklyTotals.distance.toFixed(1)} unit=" km" note="Walking, running, jogging and cycling" />
+          <Metric icon={Timer} label="THIS WEEK · DURATION" value={weeklyLoading ? '—' : weeklyTotals.minutes.toLocaleString()} unit=" min" note="Recorded exercise time" />
+          <Metric icon={Flame} label="THIS WEEK · EXERCISE" value={weeklyLoading ? '—' : Math.round(weeklyTotals.calories).toLocaleString()} unit=" kcal" note="Manually recorded; no calorie estimates" />
         </div>
       </section>
 
@@ -263,25 +321,27 @@ export default function ActivityTracking({ notify }) {
         <div className="activity-main-column">
           <section className="panel activity-trend-panel">
             <div className="panel-heading"><div><span className="muted-label">LAST 7 DAYS</span><h2>Weekly activity trend</h2></div><select aria-label="Trend measure" value={trend} onChange={event => setTrend(event.target.value)}><option value="steps">Steps</option><option value="distance">Cardio distance</option><option value="duration">Exercise minutes</option></select></div>
-            {chartRows.length ? <div className="chart activity-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartRows} margin={{ left: -20, right: 8, top: 12, bottom: 0 }}><defs><linearGradient id="activityTrend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={trendColor} stopOpacity={.22} /><stop offset="100%" stopColor={trendColor} stopOpacity={0} /></linearGradient></defs><CartesianGrid stroke="#222a25" vertical={false} /><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#79827b', fontSize: 11 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: '#79827b', fontSize: 10 }} /><Tooltip contentStyle={{ background: '#171d19', border: '1px solid #2b352d', borderRadius: 10, color: '#eef2e9' }} formatter={value => [Number(value).toLocaleString(), trendLabel]} /><Area dataKey={trendKey} type="monotone" stroke={trendColor} strokeWidth={2.5} fill="url(#activityTrend)" /></AreaChart></ResponsiveContainer></div> : <Empty title="No activity this week" copy="Your weekly trend will appear after you record activity." />}
+            {weeklyLoading ? <div className="loading-panel"><span className="spinner" /> Loading weekly activity…</div> : loadErrors.weekly ? <div className="form-error" role="alert">{loadErrors.weekly} <button className="text-link" onClick={loadMetrics}>Try again</button></div> : chartRows.length ? <div className="chart activity-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartRows} margin={{ left: -20, right: 8, top: 12, bottom: 0 }}><defs><linearGradient id="activityTrend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={trendColor} stopOpacity={.22} /><stop offset="100%" stopColor={trendColor} stopOpacity={0} /></linearGradient></defs><CartesianGrid stroke="#222a25" vertical={false} /><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#79827b', fontSize: 11 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: '#79827b', fontSize: 10 }} /><Tooltip contentStyle={{ background: '#171d19', border: '1px solid #2b352d', borderRadius: 10, color: '#eef2e9' }} formatter={value => [Number(value).toLocaleString(), trendLabel]} /><Area dataKey={trendKey} type="monotone" stroke={trendColor} strokeWidth={2.5} fill="url(#activityTrend)" /></AreaChart></ResponsiveContainer></div> : <Empty title="No activity this week" copy="Your weekly trend will appear after you record activity." />}
           </section>
 
           <section className="panel activity-history-panel">
-            <div className="panel-heading"><div><span className="muted-label">FILTERED HISTORY</span><h2>Activity records</h2></div><span className="stat-kicker">{records.length} {records.length === 1 ? 'RECORD' : 'RECORDS'}</span></div>
-            <div className="filter-bar activity-filter"><label>From<input type="date" value={range.start} onChange={event => setRange(current => ({ ...current, start: event.target.value }))} /></label><label>To<input type="date" value={range.end} onChange={event => setRange(current => ({ ...current, end: event.target.value }))} /></label><button className="text-link" onClick={() => setRange({ start: '', end: '' })}>All dates</button></div>
-            {records.length ? <div className="activity-record-list">{records.map((row, index) => <article className="activity-record" key={row.record_id ?? `${row.record_date || 'activity'}-${index}`}>
+            <div className="panel-heading"><div><span className="muted-label">FILTERED HISTORY</span><h2>Activity records</h2></div><span className="stat-kicker">{totalRecords} {totalRecords === 1 ? 'RECORD' : 'RECORDS'}</span></div>
+            {historyRefreshing && historyLoaded.current && <div className="loading-panel"><span className="spinner" /> Refreshing history…</div>}
+            <div className="filter-bar activity-filter"><label>From<input type="date" value={range.start} onChange={event => { setPage(1); setRange(current => ({ ...current, start: event.target.value })) }} /></label><label>To<input type="date" value={range.end} onChange={event => { setPage(1); setRange(current => ({ ...current, end: event.target.value })) }} /></label><button className="text-link" onClick={() => { setPage(1); setRange({ start: '', end: '' }) }}>All dates</button></div>
+            {loading ? <div className="loading-panel"><span className="spinner" /> Loading activity records…</div> : records.length ? <div className="activity-record-list">{records.map((row, index) => <article className="activity-record" key={row.record_id ?? `${row.record_date || 'activity'}-${index}`}>
               <div className="activity-record-main"><b>{ActivityName({ row })}</b><span>{typeof row.record_date === 'string' && !Number.isNaN(new Date(`${row.record_date}T12:00:00`).getTime()) ? new Date(`${row.record_date}T12:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Date unavailable'}{row.workout_category ? ` · ${workoutNames[row.workout_category] || row.workout_category}` : ''}</span>
                 <small>{row.record_type === 'daily' ? `${Number(row.steps || 0).toLocaleString()} steps` : `${row.workout_minutes ?? '—'} min`}{row.distance != null && Number.isFinite(Number(row.distance)) ? ` · ${Number(row.distance).toFixed(2)} km` : ''}{row.calories_burned != null && Number.isFinite(Number(row.calories_burned)) ? ` · ${Math.round(Number(row.calories_burned))} kcal recorded` : ''}{row.average_pace_min_per_km != null && Number.isFinite(Number(row.average_pace_min_per_km)) ? ` · ${Number(row.average_pace_min_per_km).toFixed(2)} min/km` : ''}{row.average_speed_kmh != null && Number.isFinite(Number(row.average_speed_kmh)) ? ` · ${Number(row.average_speed_kmh).toFixed(2)} km/h` : ''}</small>
                 {row.notes && <small className="activity-record-notes">{row.notes}</small>}
               </div><div className="activity-record-actions"><button className="icon-button" aria-label={`Edit ${ActivityName({ row })}`} disabled={busy} onClick={() => edit(row)}><Pencil size={14} /></button><button className="icon-button danger" aria-label={`Delete ${ActivityName({ row })}`} disabled={busy} onClick={() => remove(row)}><Trash2 size={14} /></button></div>
             </article>)}</div> : <Empty title="No activity in this date range" copy="Adjust the dates or add an activity record." />}
+            {totalPages > 1 && <div className="history-pagination"><span>{totalRecords} records · page {page} of {totalPages}</span><button className="button button-ghost" disabled={page <= 1 || historyRefreshing} onClick={() => setPage(value => value - 1)}>Previous</button><button className="button button-ghost" disabled={page >= totalPages || historyRefreshing} onClick={() => setPage(value => value + 1)}>Next</button></div>}
           </section>
 
           <section className="panel recent-workouts-panel"><div className="panel-heading"><div><span className="muted-label">THIS DATE RANGE</span><h2>Recent workouts</h2></div><span className="stat-icon lime"><Dumbbell size={17} /></span></div>
-            {recentWorkouts.length ? <div className="recent-workout-list">{recentWorkouts.map(row => <div key={row.record_id}><b>{row.workout_name}</b><span>{workoutNames[row.workout_category] || 'Workout'} · {row.workout_minutes} min · {row.record_date}</span></div>)}</div> : <Empty title="No workouts recorded" copy="Workout entries will appear here when you log them." />}
+            {workoutsLoading ? <div className="loading-panel"><span className="spinner" /> Loading recent workouts…</div> : recentWorkouts.length ? <div className="recent-workout-list">{recentWorkouts.map(row => <div key={row.record_id}><b>{row.workout_name}</b><span>{workoutNames[row.workout_category] || 'Workout'} · {row.workout_minutes} min · {row.record_date}</span></div>)}</div> : <Empty title="No workouts recorded" copy="Workout entries will appear here when you log them." />}
           </section>
         </div>
       </section>
-    </>}
+    </>
   </div>
 }

@@ -5,7 +5,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthProvider, useAuth } from './AuthContext'
 import ActivityTracking from './ActivityTracking'
-import { API_BASE, addWeight, authApi, changePassword, createFitness, deleteAccount, deleteWeight, getActivity, getFitness, getGoal, getProfile, getSummary, getWeightHistory, saveGoal, saveProfile, setGoalStatus, updateWeight } from './services/api'
+import { API_BASE, addWeight, authApi, changePassword, createFitness, deleteAccount, deleteWeight, getActivity, getFitness, getGoal, getProfile, getRecentWorkouts, getSummary, getWeightHistory, saveGoal, saveProfile, setGoalStatus, updateWeight } from './services/api'
 import { finiteDisplay, isIsoDate, isRecord, isRecordArray, loadDashboardSection } from './dashboardSections'
 import { beginSubmission, finishSubmission } from './submissionGuard'
 
@@ -112,7 +112,7 @@ function Login({notify}) { const {account}=useAuth();const [search]=useSearchPar
 function ForgotPassword() { const [email,setEmail]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);const submit=async e=>{e.preventDefault();setError('');setBusy(true);try{const r=await authApi.forgot({email});setMessage(r.data.mail_configured?'If the address belongs to an account, reset instructions are on their way.':'Email reset is not configured on this server yet. Configure SMTP in .env to send reset links.')}catch(e){setError(e.message)}finally{setBusy(false)}};return <AuthFrame title="Reset your password" subtitle="We’ll send a private reset link if your account uses that email."><form className="auth-form" onSubmit={submit}><label>Email address<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" required/></label>{message&&<div className="form-success"><Check size={15}/>{message}</div>}{error&&<div className="form-error">{error}</div>}<button className="button button-primary auth-submit" disabled={busy}>{busy?'Sending…':'Send reset link'}<ArrowRight size={15}/></button></form><p className="auth-switch"><Link to="/login">Back to log in</Link></p></AuthFrame> }
 function ResetPassword({notify}) { const [params]=useSearchParams(),navigate=useNavigate(),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);const submit=async e=>{e.preventDefault();setError('');setBusy(true);try{await authApi.reset({token:params.get('token'),password,confirm_password:confirm});notify('Password reset. Log in with your new password.');navigate('/login')}catch(e){setError(e.message)}finally{setBusy(false)}};return <AuthFrame title="Choose a new password" subtitle="Use a strong password you haven’t used elsewhere."><form className="auth-form" onSubmit={submit}><label>New password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} minLength="12" required/></label><label>Confirm new password<input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} minLength="12" required/></label>{error&&<div className="form-error">{error}</div>}<button className="button button-primary auth-submit" disabled={busy}>{busy?'Updating…':'Reset password'}<ArrowRight size={15}/></button></form></AuthFrame> }
 
-function Protected({children,needsProfile=true}) { const {account,loading,authError,refresh}=useAuth();const location=useLocation();if(loading)return <div className="full-loading"><span className="spinner"/> Restoring your secure session…</div>;if(authError)return <div className="full-loading"><section className="panel"><h2>FitTrack is temporarily unavailable</h2><p>{authError}</p><button className="button button-primary" onClick={refresh}>Try again</button></section></div>;if(!account)return <Navigate to="/login" state={{from:location.pathname}} replace/>;if(needsProfile&&!account.has_profile)return <Navigate to="/onboarding" replace/>;return children }
+function Protected({children,needsProfile=true}) { const {account,loading,waking,authError,refresh}=useAuth();const location=useLocation();if(loading)return <div className="full-loading"><span className="spinner"/>{waking?'Waking up FitTrack. This can take up to a minute.':'Restoring your secure session…'}</div>;if(authError)return <div className="full-loading"><section className="panel"><h2>FitTrack is temporarily unavailable</h2><p>{authError}</p><button className="button button-primary" onClick={refresh}>Try again</button></section></div>;if(!account)return <Navigate to="/login" state={{from:location.pathname}} replace/>;if(needsProfile&&!account.has_profile)return <Navigate to="/onboarding" replace/>;return children }
 function Onboarding({notify}) { const {account,loading,refresh}=useAuth();if(loading)return <div className="full-loading"><span className="spinner"/> Loading…</div>;if(!account)return <Navigate to="/signup" replace/>;if(account.has_profile)return <Navigate to="/app" replace/>;return <ProfileEditor onboarding notify={notify} onSaved={async()=>{await refresh()}}/> }
 function PrivateLayout({notify}) { return <Protected><PersonalLayout notify={notify}/></Protected> }
 function PersonalLayout({notify}) { const {account,signOut}=useAuth(),[drawer,setDrawer]=useState(false),[busy,setBusy]=useState(false),location=useLocation(),navigate=useNavigate();useEffect(()=>setDrawer(false),[location]);const logout=async()=>{setBusy(true);try{await signOut();navigate('/login')}finally{setBusy(false)}};const title=nav.find(n=>n.to===location.pathname)?.label||'Settings';return <div className="app-shell"><AnimatePresence>{drawer&&<motion.button aria-label="Close navigation" className="scrim" onClick={()=>setDrawer(false)} initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}}/>}</AnimatePresence><aside className={`sidebar ${drawer?'sidebar-open':''}`}><Brand/><div className="account-switch"><div className="profile-avatar">{account.full_name?.slice(0,1).toUpperCase()}</div><div><b title={account.full_name}>{account.full_name}</b><small>Personal account</small></div><ShieldCheck size={15}/></div><span className="nav-label">YOUR FITNESS</span><div className="nav-items">{nav.map(item=><NavLink end={item.end} key={item.to} to={item.to} onClick={()=>setDrawer(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><item.icon size={17}/>{item.label}</NavLink>)}</div><div className="sidebar-bottom"><NavLink to="/app/settings" onClick={()=>setDrawer(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><Settings size={17}/>Settings</NavLink><button className="nav-item signout-item" onClick={logout} disabled={busy}><LogOut size={17}/>{busy?'Signing out…':'Log out'}</button><div className="privacy-card"><ShieldCheck size={15}/><span><b>Your data stays yours</b><small>Private to your account</small></span></div></div></aside><main className="main-area"><header className="topbar"><button className="icon-button mobile-menu" onClick={()=>setDrawer(true)} aria-label="Open navigation"><Menu size={19}/></button><div className="crumb">My FitTrack <span>/</span><b>{title}</b></div><div className="top-actions"><span className="top-date"><CalendarDays size={15}/>{new Intl.DateTimeFormat('en',{weekday:'short',month:'short',day:'numeric'}).format(new Date())}</span><div className="profile-avatar small" title={account.full_name}>{account.full_name?.slice(0,1).toUpperCase()}</div></div></header><Routes><Route index element={<Dashboard/>}/><Route path="profile" element={<MyProfile notify={notify}/>}/><Route path="health" element={<HealthMetrics/>}/><Route path="goals" element={<GoalsWeight notify={notify}/>}/><Route path="activity" element={<ActivityTracking notify={notify}/>}/><Route path="history" element={<MyHistory/>}/><Route path="settings" element={<SettingsPage notify={notify}/>}/><Route path="*" element={<Navigate to="/app" replace/>}/></Routes></main></div> }
@@ -140,15 +140,16 @@ function Dashboard() {
   const [summaryState, setSummaryState] = useState({ data: null, loading: true, error: '' })
   const [activityState, setActivityState] = useState({ data: null, loading: true, error: '' })
   const [fitnessState, setFitnessState] = useState({ data: null, loading: true, error: '' })
+  const [workoutsState, setWorkoutsState] = useState({ data: null, loading: true, error: '' })
   const [goalState, setGoalState] = useState({ data: null, loading: true, error: '' })
   const [period, setPeriod] = useState('week')
   const [metric, setMetric] = useState('steps')
-  const requestIds = useRef({ summary: 0, activity: 0, fitness: 0, goal: 0 })
+  const requestIds = useRef({ summary: 0, activity: 0, fitness: 0, workouts: 0, goal: 0 })
   const { account } = useAuth()
 
   const requestSection = useCallback(async (key, request, validate, unavailableMessage, setState) => {
     const requestId = ++requestIds.current[key]
-    setState({ data: null, loading: true, error: '' })
+    setState(current => ({ ...current, loading: true, error: '' }))
     const result = await loadDashboardSection(request, validate, unavailableMessage)
     if (requestIds.current[key] === requestId) setState(result)
   }, [])
@@ -160,13 +161,19 @@ function Dashboard() {
     'activity', () => getActivity(period), isRecordArray, 'Activity trend response was unavailable.', setActivityState,
   ), [period, requestSection])
   const loadFitness = useCallback(() => requestSection(
-    'fitness', getFitness, isRecordArray, 'Recent activity response was unavailable.', setFitnessState,
+    'fitness', async () => {
+      const response = await getFitness({ page: 1, per_page: 4 })
+      return { data: response.data?.records }
+    }, isRecordArray, 'Recent activity response was unavailable.', setFitnessState,
+  ), [requestSection])
+  const loadWorkouts = useCallback(() => requestSection(
+    'workouts', getRecentWorkouts, isRecordArray, 'Recent workouts response was unavailable.', setWorkoutsState,
   ), [requestSection])
   const loadGoal = useCallback(() => requestSection(
     'goal', getGoal, isRecord, 'Weight progress response was unavailable.', setGoalState,
   ), [requestSection])
 
-  useEffect(() => { loadSummary(); loadFitness(); loadGoal() }, [loadSummary, loadFitness, loadGoal])
+  useEffect(() => { loadSummary(); loadFitness(); loadWorkouts(); loadGoal() }, [loadSummary, loadFitness, loadWorkouts, loadGoal])
   useEffect(() => { loadActivity() }, [loadActivity])
 
   const summary = summaryState.data
@@ -196,7 +203,7 @@ function Dashboard() {
   const currentWeight = goalData?.current_weight_kg
   const weightHistoryCount = Number.isFinite(Number(progress?.history_count)) ? Number(progress.history_count) : 0
   const weeklyWeightChange = progress?.weekly_weight_change_kg
-  const recentWorkouts = recent.filter(row => row.record_type === 'workout').slice(0, 3)
+  const recentWorkouts = workoutsState.data || []
   const firstName = account?.full_name?.trim().split(/\s+/)[0] || 'there'
   const activityNote = summary?.activity_level_label
     ? `${summary.activity_level_label} · ×${finiteDisplay(summary?.activity_multiplier, 2)}`
@@ -269,10 +276,10 @@ function Dashboard() {
           : fitnessState.error
             ? <DashboardSectionMessage error={fitnessState.error} onRetry={loadFitness}/>
             : recent.length ? <div className="dashboard-recent-list">{recent.slice(0,4).map((row,index)=><article key={row.record_id ?? `${row.record_date || 'record'}-${index}`}><span className="dashboard-recent-icon">{row.record_type==='workout'?<Dumbbell size={15}/>:row.record_type==='cardio'?<Bike size={15}/>:<Footprints size={15}/>}</span><div><b>{row.record_type==='workout'?row.workout_name||'Workout':row.record_type==='cardio'?`${row.activity_type||'Cardio'} session`:'Daily steps'}</b><small>{isIsoDate(row.record_date) ? new Date(`${row.record_date}T12:00:00`).toLocaleDateString('en',{month:'short',day:'numeric'}) : 'Date unavailable'} · {row.record_type==='daily'?`${finiteDisplay(row.steps)} steps`:row.workout_minutes==null?'Duration not recorded':`${finiteDisplay(row.workout_minutes)} min`}</small></div></article>)}</div> : <Empty icon={Activity} title="No recent activity" copy="No recent records yet." action={<Link className="text-link" to="/app/history">View history <ArrowRight size={14}/></Link>}/>}</section>
-        <section className="panel recent-workouts-panel dashboard-workouts"><div className="panel-heading"><div><span className="muted-label">RECENT SESSIONS</span><h2>Recent workouts</h2></div><Link to="/app/activity" className="text-link">Log a workout <ArrowUpRight size={14}/></Link></div>{fitnessState.loading
+        <section className="panel recent-workouts-panel dashboard-workouts"><div className="panel-heading"><div><span className="muted-label">RECENT SESSIONS</span><h2>Recent workouts</h2></div><Link to="/app/activity" className="text-link">Log a workout <ArrowUpRight size={14}/></Link></div>{workoutsState.loading
           ? <DashboardSectionMessage loading>Loading recent workouts…</DashboardSectionMessage>
-          : fitnessState.error
-            ? <DashboardSectionMessage error={fitnessState.error} onRetry={loadFitness}/>
+          : workoutsState.error
+            ? <DashboardSectionMessage error={workoutsState.error} onRetry={loadWorkouts}/>
             : recentWorkouts.length?<div className="dashboard-workout-list">{recentWorkouts.map((row,index)=><article key={row.record_id ?? `workout-${index}`}><span className="dashboard-recent-icon"><Dumbbell size={15}/></span><div><b>{row.workout_name||'Workout'}</b><small>{row.workout_category?.replaceAll('_',' ')||'Workout'} · {row.workout_minutes == null ? '—' : finiteDisplay(row.workout_minutes)} min · {isIsoDate(row.record_date) ? row.record_date : 'Date unavailable'}</small></div></article>)}</div>:<Empty icon={Dumbbell} title="No workouts recorded" copy="No recorded sessions yet." action={<Link className="text-link" to="/app/activity">Open workouts <ArrowRight size={14}/></Link>}/>}</section>
       </div>
     </section>
@@ -831,16 +838,29 @@ function GoalsWeight({ notify }) {
 function MyHistory() {
   const [rows, setRows] = useState([])
   const [range, setRange] = useState({ start: '', end: '' })
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const requestId = useRef(0)
   const load = useCallback(() => {
+    const currentRequest = ++requestId.current
     setLoading(true)
-    getFitness(range)
-      .then(response => { setRows(response.data); setError('') })
-      .catch(requestError => setError(requestError.message))
-      .finally(() => setLoading(false))
-  }, [range])
-  useEffect(() => { load() }, [load])
+    getFitness({ ...range, page, per_page: 50 })
+      .then(response => {
+        if (requestId.current !== currentRequest) return
+        const data = response.data
+        if (!Array.isArray(data?.records)) throw new Error('Activity history response was unavailable.')
+        setRows(data.records); setTotal(data.total); setTotalPages(data.total_pages); setError('')
+      })
+      .catch(requestError => { if (requestId.current === currentRequest) setError(requestError.message) })
+      .finally(() => { if (requestId.current === currentRequest) setLoading(false) })
+  }, [range, page])
+  useEffect(() => {
+    load()
+    return () => { requestId.current += 1 }
+  }, [load])
   const chart = rows.slice().reverse().map(row => ({
     ...row,
     day: new Date(`${row.record_date}T12:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric' }),
@@ -851,13 +871,13 @@ function MyHistory() {
         action={<Link to="/app/activity" className="button button-primary"><Plus size={15} /> Log activity</Link>} />
       <div className="filter-bar panel">
         <div className="filter-title"><CalendarDays size={16} /> Filter your history</div>
-        <label>From<input type="date" value={range.start} onChange={event => setRange({ ...range, start: event.target.value })} /></label>
-        <label>To<input type="date" value={range.end} onChange={event => setRange({ ...range, end: event.target.value })} /></label>
-        <button className="text-link" onClick={() => setRange({ start: '', end: '' })}>Clear</button>
+        <label>From<input type="date" value={range.start} onChange={event => { setPage(1); setRange({ ...range, start: event.target.value }) }} /></label>
+        <label>To<input type="date" value={range.end} onChange={event => { setPage(1); setRange({ ...range, end: event.target.value }) }} /></label>
+        <button className="text-link" onClick={() => { setPage(1); setRange({ start: '', end: '' }) }}>Clear</button>
       </div>
       {error && <div className="form-error" role="alert">{error} <button className="text-link" onClick={load}>Try again</button></div>}
       <section className="panel history-chart">
-        <div className="panel-heading"><div><span className="muted-label">PERSONAL TREND</span><h2>Steps per day</h2></div><span className="muted-label">{loading || error ? '—' : `${rows.length} ENTRIES`}</span></div>
+        <div className="panel-heading"><div><span className="muted-label">PERSONAL TREND</span><h2>Steps per day</h2></div><span className="muted-label">{loading || error ? '—' : `${total} ENTRIES`}</span></div>
         {loading
           ? <div className="loading-panel"><span className="spinner" /> Loading your activity trend…</div>
           : error
@@ -869,6 +889,7 @@ function MyHistory() {
       <section className="panel records-panel">
         <div className="panel-heading"><div><span className="muted-label">YOUR ACTIVITY</span><h2>History</h2></div></div>
         {loading ? <div className="loading-panel"><span className="spinner" /> Loading your history…</div> : error ? <p className="dashboard-note">Activity records are unavailable until the request succeeds.</p> : <Records rows={rows} />}
+        {totalPages > 1 && <div className="history-pagination"><span>{total} records · page {page} of {totalPages}</span><button className="button button-ghost" disabled={page <= 1 || loading} onClick={() => setPage(value => value - 1)}>Previous</button><button className="button button-ghost" disabled={page >= totalPages || loading} onClick={() => setPage(value => value + 1)}>Next</button></div>}
       </section>
     </div>
   )

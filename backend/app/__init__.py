@@ -1,7 +1,8 @@
-from flask import Flask, jsonify, request, session
+from flask import Flask, g, jsonify, request, session
 from flask_cors import CORS
 from mysql.connector import Error
 from datetime import timedelta
+from time import perf_counter
 from werkzeug.exceptions import HTTPException
 
 from .config import Config, validate_security_config
@@ -20,6 +21,22 @@ def create_app():
     app.config.from_object(Config)
     validate_security_config(app.config)
     app.permanent_session_lifetime = timedelta(seconds=app.config["PERMANENT_SESSION_LIFETIME"])
+
+    @app.before_request
+    def start_request_timer():
+        g.request_started_at = perf_counter()
+
+    @app.after_request
+    def log_request_timing(response):
+        if request.path.startswith("/api/") and hasattr(g, "request_started_at"):
+            app.logger.info(
+                "api_timing endpoint=%s status=%d elapsed_ms=%.1f database_connect_ms=%.1f database_sql_ms=%.1f",
+                request.endpoint or "unknown", response.status_code,
+                (perf_counter() - g.request_started_at) * 1000,
+                getattr(g, "database_connect_ms", 0.0),
+                getattr(g, "database_sql_ms", 0.0),
+            )
+        return response
 
     @app.after_request
     def exact_origin_headers(response):

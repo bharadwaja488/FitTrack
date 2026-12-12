@@ -1,14 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { authApi } from './services/api'
+import { restoreSession, SESSION_WAKE_MESSAGE_DELAY } from './sessionRestoration'
 
 const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const [account, setAccount] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [waking, setWaking] = useState(false)
   const [authError, setAuthError] = useState('')
   const refresh = useCallback(async () => {
+    setLoading(true)
+    setWaking(false)
     try {
-      const response = await authApi.me()
+      const response = await restoreSession(authApi.me, () => setWaking(true), SESSION_WAKE_MESSAGE_DELAY)
       setAccount(response.data.account)
       setAuthError('')
       return response.data.account
@@ -20,7 +24,10 @@ export function AuthProvider({ children }) {
         setAuthError(error.message || 'Unable to restore your session.')
       }
       return null
-    } finally { setLoading(false) }
+    } finally {
+      setWaking(false)
+      setLoading(false)
+    }
   }, [])
   useEffect(() => { refresh() }, [refresh])
   useEffect(() => {
@@ -30,7 +37,7 @@ export function AuthProvider({ children }) {
   }, [])
   const authenticate = data => setAccount(data.account)
   const signOut = async () => { try { await authApi.logout() } finally { setAccount(null) } }
-  const value = { account, setAccount, loading, authError, refresh, authenticate, signOut }
+  const value = { account, setAccount, loading, waking, authError, refresh, authenticate, signOut }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 export function useAuth() { return useContext(AuthContext) }

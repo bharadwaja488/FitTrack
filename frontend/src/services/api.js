@@ -1,5 +1,7 @@
 import axios from 'axios'
-import { shouldClearAuthentication, toApiError } from '../apiErrors'
+import { shouldClearAuthentication, shouldRetryRequest, toApiError } from '../apiErrors'
+import { SESSION_RESTORE_TIMEOUT } from '../sessionRestoration'
+import { getRecentWorkoutsWithFallback, normalizeFitnessHistoryResponse } from '../fitnessApi'
 
 export const API_BASE = import.meta.env.PROD
   ? '/api'
@@ -25,7 +27,13 @@ api.interceptors.request.use(async config => {
 api.interceptors.response.use(res => {
   if (/\/auth\/(login|register|logout|reset-password)$/.test(res.config.url || '') || /\/settings\/(account|password)$/.test(res.config.url || '')) csrfToken = null
   return res.data
-}, error => {
+}, async error => {
+  const config = error.config
+  if (config && shouldRetryRequest(config.method, error, config.__retryCount || 0, config.retry !== false)) {
+    config.__retryCount = (config.__retryCount || 0) + 1
+    await new Promise(resolve => window.setTimeout(resolve, 500))
+    return api.request(config)
+  }
   if (shouldClearAuthentication(error.response?.status, error.config?.url || '')) {
     csrfToken = null
     window.dispatchEvent(new Event('fittrack:unauthorized'))
@@ -35,7 +43,7 @@ api.interceptors.response.use(res => {
 
 export const authApi = {
   providers: () => api.get('/auth/providers'),
-  me: () => api.get('/auth/me'),
+  me: () => api.get('/auth/me', { timeout: SESSION_RESTORE_TIMEOUT, retry: false }),
   register: data => api.post('/auth/register', data),
   login: data => api.post('/auth/login', data),
   logout: () => api.post('/auth/logout'),
@@ -53,7 +61,14 @@ export const updateWeight = (recordId, data) => api.put(`/weight/${recordId}`, d
 export const deleteWeight = recordId => api.delete(`/weight/${recordId}`)
 export const getSummary = () => api.get('/dashboard/summary')
 export const getActivity = period => api.get('/dashboard/activity', { params: { period } })
-export const getFitness = params => api.get('/fitness/history', { params })
+export const getFitness = async params => normalizeFitnessHistoryResponse(
+  await api.get('/fitness/history', { params }), params,
+)
+export const getRecentWorkouts = params => getRecentWorkoutsWithFallback(
+  params,
+  requestParams => api.get('/fitness/recent-workouts', { params: requestParams }),
+  requestParams => api.get('/fitness/history', { params: requestParams }),
+)
 export const createFitness = data => api.post('/fitness', data)
 export const updateFitness = (recordId, data) => api.put(`/fitness/${recordId}`, data)
 export const deleteFitness = recordId => api.delete(`/fitness/${recordId}`)

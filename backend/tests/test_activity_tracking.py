@@ -50,6 +50,64 @@ def test_history_keeps_same_pace_rows_distinct_by_database_record_id(monkeypatch
     assert [row["average_speed_kmh"] for row in result] == [None, None]
 
 
+def test_paginated_history_counts_matches_and_bounds_rows(monkeypatch):
+    statements = []
+
+    class Cursor:
+        def execute(self, query, params):
+            statements.append((query, params))
+
+        def fetchone(self):
+            return {"total": 27}
+
+        def fetchall(self):
+            return [{
+                "record_id": 9, "record_date": date(2026, 11, 17), "steps": 4000,
+                "distance": None, "workout_minutes": None, "calories_burned": None,
+                "record_type": "daily", "activity_type": None, "workout_category": None,
+                "workout_name": None, "notes": None,
+            }]
+
+    @contextmanager
+    def fake_connection():
+        yield object(), Cursor()
+
+    monkeypatch.setattr(personal_fitness_service, "connection", fake_connection)
+    result = personal_fitness_service.list_records(7, date(2026, 11, 1), date(2026, 11, 30), 2, 10)
+
+    assert result["page"] == 2
+    assert result["per_page"] == 10
+    assert result["total"] == 27
+    assert result["total_pages"] == 3
+    assert [row["record_id"] for row in result["records"]] == [9]
+    assert "u.account_id=%s AND r.record_date >= %s AND r.record_date <= %s" in statements[0][0]
+    assert statements[0][1] == (7, date(2026, 11, 1), date(2026, 11, 30))
+    assert statements[1][0].endswith("ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s OFFSET %s")
+    assert statements[1][1] == (7, date(2026, 11, 1), date(2026, 11, 30), 10, 10)
+
+
+def test_recent_workouts_query_is_account_scoped_and_limited(monkeypatch):
+    statements = []
+
+    class Cursor:
+        def execute(self, query, params):
+            statements.append((query, params))
+
+        def fetchall(self):
+            return []
+
+    @contextmanager
+    def fake_connection():
+        yield object(), Cursor()
+
+    monkeypatch.setattr(personal_fitness_service, "connection", fake_connection)
+    assert personal_fitness_service.recent_workouts(7) == []
+    query, params = statements[0]
+    assert "u.account_id=%s AND r.record_type=%s" in query
+    assert query.endswith("ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s")
+    assert params == (7, "workout", 4)
+
+
 def test_cardio_record_accepts_each_supported_activity_and_calculates_display_metrics():
     for activity_type in ("walking", "running", "jogging", "cycling"):
         row = record_values({
