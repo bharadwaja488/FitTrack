@@ -705,6 +705,9 @@ aside {
   grid-template-columns: minmax(0, 1.85fr) minmax(270px, 1fr);
 }
 .chart {
+  /* A hidden chart tooltip can retain its desktop position after resizing. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
   height: 212px;
   margin-top: 14px;
 }
