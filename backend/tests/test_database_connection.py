@@ -2,6 +2,8 @@ import sys
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import create_app
@@ -45,3 +47,42 @@ def test_connection_passes_ti_db_tls_port_and_timeouts(monkeypatch):
     assert captured["write_timeout"] == 20
     cursor.close.assert_called_once()
     connection.close.assert_called_once()
+
+
+def test_request_reuses_connection_with_separate_transactions(monkeypatch):
+    app = create_app()
+    first = Mock(in_transaction=True)
+    second = Mock(in_transaction=False)
+    connect = Mock(side_effect=[first, second])
+    monkeypatch.setattr(database.mysql.connector, "connect", connect)
+    with app.test_request_context():
+        with database.connection() as (auth, _):
+            assert auth is first
+        first.rollback.assert_called_once()
+        with database.connection() as (route, _):
+            assert route is first
+        first.close.assert_not_called()
+    first.close.assert_called_once()
+    with app.test_request_context(), database.connection() as (other, _):
+        assert other is second
+    second.close.assert_called_once()
+    second.rollback.assert_not_called()
+    assert connect.call_count == 2
+
+
+def test_failed_connection_is_discarded_and_nested_calls_are_independent(monkeypatch):
+    app = create_app()
+    outer, nested, replacement = Mock(), Mock(), Mock()
+    connect = Mock(side_effect=[outer, nested, replacement])
+    monkeypatch.setattr(database.mysql.connector, "connect", connect)
+    with app.test_request_context():
+        with pytest.raises(ValueError), database.connection():
+            with database.connection() as (other, _):
+                assert other is nested
+            nested.close.assert_called_once()
+            raise ValueError("invalid input")
+        outer.rollback.assert_called_once()
+        outer.close.assert_called_once()
+        with database.connection() as (fresh, _):
+            assert fresh is replacement
+    replacement.close.assert_called_once()
