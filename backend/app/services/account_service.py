@@ -1,6 +1,8 @@
 import smtplib
+import ssl
 from email.message import EmailMessage
 
+import requests
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from email_validator import EmailNotValidError, validate_email
@@ -24,12 +26,15 @@ def normalize_email(raw):
 
 def account_by_id(account_id):
     with connection() as (_, cur):
-        cur.execute("SELECT account_id,full_name,email,email_verified,(password_hash IS NOT NULL) AS has_password FROM accounts WHERE account_id=%s", (account_id,))
+        cur.execute(
+            "SELECT a.account_id,a.full_name,a.email,a.email_verified,"
+            "(a.password_hash IS NOT NULL) AS has_password,"
+            "EXISTS(SELECT 1 FROM users u WHERE u.account_id=a.account_id) AS has_profile "
+            "FROM accounts a WHERE a.account_id=%s", (account_id,),
+        )
         account = cur.fetchone()
-        if not account:
-            return None
-        cur.execute("SELECT user_id FROM users WHERE account_id=%s", (account_id,))
-        account["has_profile"] = cur.fetchone() is not None
+        if account:
+            account["has_profile"] = bool(account["has_profile"])
         return account
 
 
@@ -115,15 +120,37 @@ def send_password_reset(email):
     if not account:
         return
     token = reset_serializer().dumps({"id": account["account_id"], "version": account["session_version"]})
-    link = f"{current_app.config['FRONTEND_URL'].rstrip('/')}/reset-password?token={token}"
+    # A fragment keeps the token out of HTTP request paths and web server logs.
+    link = f"{current_app.config['FRONTEND_URL'].rstrip('/')}/reset-password#token={token}"
+    subject = "Reset your FitTrack password"
+    body = (f"Use this link within 30 minutes to reset your FitTrack password:\n\n{link}\n\n"
+            "If you did not request this change, ignore this email.")
+    config = current_app.config
+    if config["BREVO_API_KEY"] and config["BREVO_SENDER_EMAIL"]:
+        response = requests.post(
+            "https://api.brevo.com/v3/smtp/email",
+            headers={"api-key": config["BREVO_API_KEY"]},
+            json={
+                "sender": {"name": "FitTrack", "email": config["BREVO_SENDER_EMAIL"]},
+                "to": [{"email": email}],
+                "subject": subject,
+                "textContent": body,
+            },
+            timeout=(4, 10),
+            allow_redirects=False,
+        )
+        if response.status_code != 201:
+            raise RuntimeError("Password reset delivery was not accepted.")
+        return
+
     message = EmailMessage()
-    message["Subject"] = "Reset your FitTrack password"
-    message["From"] = current_app.config["MAIL_USERNAME"]
+    message["Subject"] = subject
+    message["From"] = config["MAIL_USERNAME"]
     message["To"] = email
-    message.set_content(f"Use this link within 30 minutes to reset your FitTrack password:\n\n{link}\n\nIf you did not request this, ignore this message.")
+    message.set_content(body)
     with smtplib.SMTP(current_app.config["MAIL_SERVER"], current_app.config["MAIL_PORT"], timeout=15) as smtp:
         if current_app.config["MAIL_USE_TLS"]:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
         smtp.login(current_app.config["MAIL_USERNAME"], current_app.config["MAIL_PASSWORD"])
         smtp.send_message(message)
 

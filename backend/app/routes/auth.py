@@ -113,8 +113,9 @@ def forgot_password():
         try:
             account_service.send_password_reset(email)
         except Exception:
-            current_app.logger.exception("Password reset email delivery failed")
-            return jsonify({"error": {"code": "mail_unavailable", "message": "Email delivery is temporarily unavailable. Try again later."}}), 503
+            # Provider errors can contain recipients or credentials. Do not
+            # expose an account's existence through a different HTTP response.
+            current_app.logger.error("Password reset delivery failed")
     return jsonify({"data": {"message": "If an account uses that email, reset instructions will be sent when email delivery is configured.", "mail_configured": configured}})
 
 

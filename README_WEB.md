@@ -1,4 +1,4 @@
-﻿# FitTrack 3.0 — personal fitness accounts
+# FitTrack 3.0 — personal fitness accounts
 
 The web application is a personal account-based React + Flask application. The original Python/MySQL console application remains available through `python main.py`; see [README.md](README.md).
 
@@ -12,6 +12,8 @@ FRONTEND_URL=http://localhost:5174
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:5000/api/auth/google/callback
+BREVO_API_KEY=
+BREVO_SENDER_EMAIL=
 MAIL_SERVER=
 MAIL_USERNAME=
 MAIL_PASSWORD=
@@ -90,7 +92,7 @@ In Vercel project settings, set `RENDER_API_ORIGIN` to `https://fittrack-oeh1.on
 
 The repository includes `render.yaml` for a staging-only Render Blueprint with the health check path set to `/api/health` and automatic deploys disabled. Run `backend/validate_production.py` to validate provider environment settings without opening service connections. Use `backend/check_staging_db.py` for a read-only staging TiDB/TLS connection check and `backend/migrate_staging.py --confirm-staging` only after reviewing the target and obtaining approval. These staging tools require `FITTRACK_ENV=production` so they do not load the root `.env`. The concise provider setup and approval checklist is [DEPLOYMENT_CHECKLIST.md](DEPLOYMENT_CHECKLIST.md).
 
-Optional Google OAuth requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` set to the Vercel proxied callback URL `/api/auth/google/callback`, registered with Google. Optional SMTP reset requires `MAIL_SERVER`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_PORT`, and `MAIL_USE_TLS=true`. Render Free blocks outbound SMTP ports, so password reset needs a different delivery path or a hosting plan that permits SMTP.
+Optional Google OAuth requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` set to the Vercel proxied callback URL `/api/auth/google/callback`, registered with Google. Optional SMTP reset requires `MAIL_SERVER`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_PORT`, and `MAIL_USE_TLS=true`. On Render Free, use the Brevo HTTPS configuration below.
 
 Render Free services sleep after idle time, may restart, use ephemeral filesystems, and are not intended for production workloads. They are suitable for a demo/staging evaluation, not an availability commitment. Use a production-capable service tier for a public release.
 
@@ -106,7 +108,9 @@ After an approved staging deployment and migration, run `python scripts/smoke_de
 
 ## Email password reset
 
-Set `MAIL_SERVER`, `MAIL_USERNAME`, `MAIL_PASSWORD`, and optionally `MAIL_PORT` / `MAIL_USE_TLS`. Reset links expire after 30 minutes, are signed, and become invalid after use. Without SMTP values, the endpoint returns a neutral response and the UI explains that email delivery is not configured.
+Set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` together on the Flask service. Use a verified sender and a key with transactional email permission. Store the key only in the server environment. Brevo takes priority over SMTP and sends through HTTPS. Disable click tracking for reset links. Use a controlled test account to verify delivery and confirm a second use of the link is rejected.
+
+The SMTP alternative uses `MAIL_SERVER`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_PORT` and `MAIL_USE_TLS=true`. Both transports use signed reset links that expire after 30 minutes and become invalid after use. The app accepts legacy query-string links and new fragment links. If no provider is configured, the UI reports that delivery is unavailable.
 
 ## Account and privacy behavior
 

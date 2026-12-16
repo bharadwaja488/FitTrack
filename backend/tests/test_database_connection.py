@@ -86,3 +86,24 @@ def test_failed_connection_is_discarded_and_nested_calls_are_independent(monkeyp
         with database.connection() as (fresh, _):
             assert fresh is replacement
     replacement.close.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["stale", "reset"])
+def test_reuse_only_after_reset_and_drop_unhealthy_sessions(monkeypatch, failure):
+    monkeypatch.setattr("app.Config.DB_REUSE_CONNECTIONS", True)
+    app = create_app()
+    first, second = Mock(in_transaction=False), Mock(in_transaction=False)
+    first.is_connected.side_effect = [True, failure != "stale"]
+    if failure == "reset":
+        first.reset_session.side_effect = [None, database.mysql.connector.Error("reset failed")]
+    connect = Mock(side_effect=[first, second])
+    monkeypatch.setattr(database.mysql.connector, "connect", connect)
+    client = app.test_client()
+    for _ in range(3):
+        response = client.get("/api/health")
+        assert response.status_code == 200
+        response.close()
+    assert connect.call_count == 2
+    assert first.reset_session.call_count == 2
+    first.close.assert_called_once()
+    second.reset_session.assert_called_once()
