@@ -1,0 +1,36 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import axios from 'axios'
+
+test('a transient CSRF failure retries the token read, then submits login once', async () => {
+  const original = axios.defaults.adapter
+  const calls = []
+  let offline = false
+  axios.defaults.adapter = async config => {
+    calls.push([config.method, new URL(axios.getUri(config)).pathname])
+    if (offline || calls.length === 1) {
+      throw new axios.AxiosError('timeout', 'ECONNABORTED', config)
+    }
+    if (config.method === 'post') assert.equal(config.headers.get('X-CSRF-Token'), 'test-token')
+    return { config, status: 200, data: { data: { csrf_token: 'test-token' } } }
+  }
+  try {
+    const { authApi } = await import('../src/services/api.js')
+    await authApi.login({})
+    assert.deepEqual(calls, [
+      ['get', '/api/auth/csrf'],
+      ['get', '/api/auth/csrf'],
+      ['post', '/api/auth/login'],
+    ])
+    // A failed retry must stop the write and preserve the timeout error.
+    calls.length = 0
+    offline = true
+    await assert.rejects(authApi.login({}), /too long to respond/)
+    assert.deepEqual(calls, [
+      ['get', '/api/auth/csrf'],
+      ['get', '/api/auth/csrf'],
+    ])
+  } finally {
+    axios.defaults.adapter = original
+  }
+})
