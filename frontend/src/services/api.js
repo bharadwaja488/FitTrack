@@ -11,6 +11,7 @@ export const API_BASE = import.meta.env?.PROD
 const api = axios.create({ baseURL: API_BASE, timeout: 35000, withCredentials: true })
 let csrfToken = null
 let csrfRequest = null
+let sessionVersion = 0
 
 api.interceptors.request.use(async (config) => {
   if (['post', 'put', 'patch', 'delete'].includes((config.method || 'get').toLowerCase())) {
@@ -36,11 +37,16 @@ api.interceptors.response.use(
   (res) => {
     if (res.config.method !== 'get') pending.clear()
     const path = res.config.url
-    if (path === '/auth/login' || path === '/settings/password') {
+    if (path === '/auth/me' && res.config.sessionVersion === sessionVersion) {
+      // Never let a late session check undo a newer login, password change or logout.
+      csrfToken ||= res.headers?.['x-csrf-token'] || null
+    } else if (path === '/auth/login' || path === '/settings/password') {
       // Both operations rotate the session. Older backends still use the
       // normal /auth/csrf bootstrap on the next write.
+      sessionVersion++
       csrfToken = res.headers?.['x-csrf-token'] || null
     } else if (['/auth/logout', '/auth/reset-password', '/settings/account'].includes(path)) {
+      sessionVersion++
       csrfToken = null
     }
     return res.data
@@ -61,6 +67,7 @@ api.interceptors.response.use(
       !config?.restoringSession &&
       shouldClearAuthentication(error.response?.status, error.config?.url || '')
     ) {
+      sessionVersion++
       csrfToken = null
       window.dispatchEvent(new Event('fittrack:unauthorized'))
     }
@@ -85,7 +92,7 @@ function read(path, config) {
 export const authApi = {
   providers: () => read('/auth/providers'),
   me: (restoringSession = false) =>
-    read('/auth/me', { timeout: SESSION_RESTORE_TIMEOUT, retry: false, restoringSession }),
+    read('/auth/me', { timeout: SESSION_RESTORE_TIMEOUT, retry: false, restoringSession, sessionVersion }),
   register: (data) => api.post('/auth/register', data),
   login: (data) => api.post('/auth/login', data),
   logout: () => api.post('/auth/logout'),

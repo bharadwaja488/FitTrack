@@ -179,6 +179,9 @@ def test_two_accounts_cannot_read_or_write_each_others_fitness_data(monkeypatch,
             )
             assert login.json["data"]["account"]["account_id"] == account_ids[-1]
             assert login.headers["X-CSRF-Token"] == client.get("/api/auth/csrf").json["data"]["csrf_token"]
+            restored = client.get("/api/auth/me")
+            assert restored.headers["Cache-Control"] == "no-store"
+            assert restored.headers["X-CSRF-Token"] == login.headers["X-CSRF-Token"]
             if reuse:
                 assert app.extensions["fittrack_idle_connections"].qsize() == 1
         for client, name in zip(clients, ("Integration One", "Integration Two")):
