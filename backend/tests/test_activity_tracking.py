@@ -80,10 +80,16 @@ def test_paginated_history_counts_matches_and_bounds_rows(monkeypatch):
     assert result["total"] == 27
     assert result["total_pages"] == 3
     assert [row["record_id"] for row in result["records"]] == [9]
-    assert "u.account_id=%s AND r.record_date >= %s AND r.record_date <= %s" in statements[0][0]
-    assert statements[0][1] == (7, date(2026, 11, 1), date(2026, 11, 30))
-    assert statements[1][0].endswith("ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s OFFSET %s")
-    assert statements[1][1] == (7, date(2026, 11, 1), date(2026, 11, 30), 10, 10)
+    assert "u.account_id=%s AND r.record_date >= %s AND r.record_date <= %s" in statements[-1][0]
+    assert statements[-1][1] == (7, date(2026, 11, 1), date(2026, 11, 30))
+    assert statements[0][0].endswith("ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s OFFSET %s")
+    assert statements[0][1] == (7, date(2026, 11, 1), date(2026, 11, 30), 10, 10)
+
+    statements.clear()
+    first = personal_fitness_service.list_records(7, page=1, per_page=10)
+    assert first["total"] == first["total_pages"] == 1
+    assert len(statements) == 1
+    assert "COUNT" not in statements[0][0]
 
 
 def test_recent_workouts_query_is_account_scoped_and_limited(monkeypatch):

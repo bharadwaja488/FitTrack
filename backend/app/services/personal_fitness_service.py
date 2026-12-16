@@ -39,8 +39,6 @@ def list_records(account_id, start=None, end=None, page=None, per_page=50):
     count = None
     with connection() as (_, cur):
         if page is not None:
-            cur.execute("SELECT COUNT(*) total FROM fitness_records r JOIN users u ON u.user_id=r.user_id WHERE " + where, tuple(args))
-            count = int(cur.fetchone()["total"])
             sql += " ORDER BY r.record_date DESC,r.record_id DESC LIMIT %s OFFSET %s"
             query_args = (*args, per_page, (page - 1) * per_page)
         else:
@@ -48,6 +46,16 @@ def list_records(account_id, start=None, end=None, page=None, per_page=50):
             query_args = tuple(args)
         cur.execute(sql, query_args)
         rows = cur.fetchall()
+        if page is not None:
+            # A short first page already contains every matching record.
+            if page == 1 and len(rows) < per_page:
+                count = len(rows)
+            else:
+                cur.execute(
+                    "SELECT COUNT(*) total FROM fitness_records r JOIN users u ON u.user_id=r.user_id WHERE " + where,
+                    tuple(args),
+                )
+                count = int(cur.fetchone()["total"])
     records = [_present_record(row) for row in rows]
     if page is None:
         return records

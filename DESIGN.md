@@ -1,55 +1,30 @@
-# FitTrack Design System
+# FitTrack interface
 
-FitTrack uses a premium dark visual system across public pages and authenticated fitness tools. The redesign keeps the existing React components, Flask APIs, session authentication, database and console app intact.
+The public site introduces the tracker with an outdoor photograph and a labeled example. Signed-in screens use only API data. A missing measurement stays unknown. An API error gets a retry action wherever a section can be reloaded independently.
 
-## Colors
+## Visual system
 
-| Role | Token | Value |
+| Role | CSS variable | Value |
 | --- | --- | --- |
-| Main background | `--bg` | `#0B0F14` |
-| Sidebar | `--sidebar` | `#10161D` |
-| Primary card | `--panel` | `#151D26` |
-| Secondary surface | `--panel2` | `#1B2530` |
-| Emerald action | `--emerald` | `#10B981` |
-| Positive highlight | `--emerald-bright` | `#34D399` |
-| Primary text | `--text` | `#F8FAFC` |
-| Secondary text | `--muted` | `#94A3B8` |
-| Muted text | `--muted2` | `#64748B` |
-| Border | `--line` | `#263442` |
-| Warning | `--warning` | `#F59E0B` |
-| Error | `--error` | `#EF4444` |
+| Actions, selected links and chart series | `--brand` | #5B44DF |
+| Selected surfaces | `--tint` | #EFEDFF |
+| Text | `--ink` | #1C1B34 |
+| Supporting text | `--muted` | #62647A |
+| App background | `--canvas` | #F6F7FB |
+| Panel and table dividers | `--line` | #E4E4EF |
+| Errors and deletion | `--danger` | #B52542 |
 
-Use emerald for primary actions, active navigation, positive trends and progress. Reserve warning and error colors for their semantic states. Charts use emerald as their main series color and continue to render only API-backed records.
+White panels separate records from the background. The daily step ring uses an indigo panel (#28244F). Muted accent colors distinguish metric icons, with labels alongside every icon. The only illustration is a compressed WebP of two runners. Plus Jakarta Sans is served locally with system fallbacks.
 
-## Typography
+## Components and layout
 
-Use Inter with system sans-serif fallbacks. Page titles use a compact, bold hierarchy; card headings use medium weight; body text remains at least 12–14 px in the main application. Small uppercase labels are reserved for metric captions and section eyebrows.
+- `src/UI.jsx` contains the brand, page heading, metric card and empty state. Use the shared classes in `src/styles.css` for controls, error messages, panels and tables.
+- Cards have an 18 px radius and standard gaps of 18 px. Primary controls are at least 44 px high. Keyboard focus has a visible outline.
+- `src/Layout.jsx` holds the desktop sidebar. At 900 px and below, the menu opens in a native dialog with keyboard focus containment and Escape support.
+- At 760 px and below, paired panels stack and history rows show field labels. Small screens keep the chart controls and weigh-in actions available.
+- `src/TrendChart.jsx` renders the four chart locations. Recharts loads with the routes that use it. A single observation has a visible marker. Series and tooltip animations are off.
+- Buttons use brief color feedback. Loading indicators respect reduced motion.
 
-## Spacing, borders and shadows
+## Verification
 
-- Card radius: 16 px (`--radius-card`)
-- Control radius: 10 px (`--radius-control`)
-- Standard card gaps: 14–16 px
-- Main desktop content padding: 38 px, reduced at tablet and mobile widths
-- Borders use `#263442` with stronger `#344354` outlines for controls
-- Cards use a soft, low contrast shadow (`--shadow-card`); avoid glow effects
-
-## Components
-
-Reuse the existing `.panel`, `.stat-card`, `.button`, `.form-stack`, `.filter-bar`, `.empty-state`, `.loading-panel`, `.form-error`, `.chart` and `.nav-item` patterns. Primary buttons use emerald; secondary actions use a bordered dark surface; destructive actions use red. Inputs and selects share a dark fill, visible border, focus ring and readable placeholder color. Keep empty, loading and error states distinct.
-
-## Responsive behavior
-
-- Desktop: fixed 252 px sidebar and padded content area
-- Tablet: sidebar narrows and card grids reduce columns
-- Mobile (760 px and below): sidebar becomes an off-canvas drawer, page grids stack and content padding contracts
-- Small mobile (440 px and below): metric cards, filter controls and form rows stack to avoid horizontal overflow
-- Charts remain fluid within their card and tables retain a bounded horizontal scroll container
-
-## Motion and accessibility
-
-Use existing Framer Motion entrances sparingly. The root `MotionConfig` honors the user's reduced-motion preference; CSS transitions and animations are also minimized when `prefers-reduced-motion: reduce` is active. Keep keyboard focus visible and use emerald focus rings with sufficient contrast.
-
-## Product constraints
-
-The UI must not fabricate profile metrics, activity, calorie estimates, goals or weight progress. Exercise calories remain manually recorded. Nutrition remains removed from the application interface and APIs; its historical migration files and stored records are preserved.
+Use a disposable account for browser checks. Test empty and populated screens, a single chart point, the 30-day distance view, date filters, and mobile navigation. See the [project guide](README.md) for test commands and screenshots.

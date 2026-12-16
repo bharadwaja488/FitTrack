@@ -13,7 +13,7 @@ FitTrack is a full-stack personal fitness and health tracking web application bu
 
 | Landing Page | Overview Dashboard |
 | :---: | :---: |
-| ![FitTrack Landing](artifacts/ui-refinement/fittrack-landing.png) | ![FitTrack Overview](artifacts/ui-refinement/fittrack-overview.png) |
+| ![FitTrack Landing](docs/screens/landing.webp) | ![FitTrack Overview](docs/screens/overview.webp) |
 
 ---
 
@@ -33,7 +33,7 @@ FitTrack is a full-stack personal fitness and health tracking web application bu
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | React 18, Vite, JavaScript (JSX), Tailwind CSS, React Router, Axios, Recharts, Framer Motion, Lucide React |
+| **Frontend** | React 18, Vite, JavaScript (JSX), CSS custom properties, React Router, Axios, Recharts, Lucide React |
 | **Backend** | Python, Flask, Flask-CORS, Authlib, Argon2-cffi, Flask-Limiter, Gunicorn, MySQL Connector/Python |
 | **Database & Cache** | MySQL 8 (local/integration), TiDB Cloud Serverless (production MySQL-compatible), Upstash Redis (rate limiting) |
 | **Testing** | Pytest, Node.js native test runner (`node --test`), Playwright |
@@ -128,8 +128,7 @@ Never commit `.env` or real credentials. Use `.env.example` as your template:
 cd E:\My_Projects\FitTrack\backend
 ..\.venv\Scripts\python.exe -m pytest -q
 ```
-- **Verified:** `344 passed, 1 skipped` (the 1 skipped test is the opt-in live MySQL integration test).
-- **Live MySQL 8.0.46 Account-Isolation Integration Test** (`backend/tests/test_mysql_account_isolation.py::test_two_accounts_cannot_read_or_write_each_others_fitness_data`): **1 passed** (executed with `FITTRACK_RUN_DB_TESTS=1` against `fittrack_test_local`).
+The redesign passed 345 backend tests with the opt-in two-account isolation test enabled on disposable MySQL 8.0.46. Leave database tests disabled unless you have a dedicated test schema. See [web setup](README_WEB.md) for configuration.
 
 ### Run Frontend Tests & Build
 ```powershell
@@ -137,8 +136,15 @@ cd E:\My_Projects\FitTrack\frontend
 npm test
 npm run build
 ```
-- **Frontend Unit Tests:** `19 passed, 0 failed`.
-- **Production Build:** `vite build` passed.
+- **Frontend tests** passed all 30 checks.
+- **Production build** passed. The public entry loads 280 KB of JavaScript before compression (94 KB gzip), down from 872 KB (259 KB gzip) on commit `6b28dad`. These are local Vite bundle sizes. Photos, fonts and later page loads are separate.
+- **Chrome** passed the Playwright journey from registration through account deletion. The guarded end-to-end runner is tied to a specific disposable database. This run used an isolated copy with the database port set to 3379.
+
+### Implementation notes
+
+- Route-level loading keeps Recharts out of the public pages. The [design guide](DESIGN.md) covers shared components and responsive behavior.
+- Identical pending reads share a request. Writes invalidate that work, and settled responses leave the map.
+- A partial first page needs no separate count query. A weight edit reads back just the owned row within its transaction.
 
 ---
 
