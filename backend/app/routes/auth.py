@@ -66,7 +66,9 @@ def me():
     account.pop("session_version", None)
     account["profile"] = profile_service.get_profile(account["account_id"])
     account["has_profile"] = account["profile"] is not None
-    return jsonify({"data": {"account": account}})
+    response = jsonify({"data": {"account": account}})
+    response.headers["X-CSRF-Token"] = csrf_token()
+    return response
 
 
 def session_account():

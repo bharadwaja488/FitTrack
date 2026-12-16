@@ -31,6 +31,16 @@ export function createVercelConfig(renderApiOrigin) {
           { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
         ],
       },
+      {
+        // Vite fingerprints build outputs. HTML and private API responses
+        // must keep their own revalidation and no-store policies.
+        source: '/assets/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
+      ...['/favicon.svg', '/trail.webp'].map((source) => ({
+        source,
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=3600, stale-while-revalidate=86400' }],
+      })),
     ],
     rewrites: [
       {
@@ -38,7 +48,7 @@ export function createVercelConfig(renderApiOrigin) {
         destination: `${apiOrigin}/api/:path*`,
       },
       {
-        source: '/(.*)',
+        source: '/((?!assets/).*)',
         destination: '/index.html',
       },
     ],
