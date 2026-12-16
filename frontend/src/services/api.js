@@ -1,11 +1,11 @@
 import axios from 'axios'
-import { shouldClearAuthentication, shouldRetryRequest, toApiError } from '../apiErrors'
-import { SESSION_RESTORE_TIMEOUT } from '../sessionRestoration'
-import { getRecentWorkoutsWithFallback, normalizeFitnessHistoryResponse } from '../fitnessApi'
+import { shouldClearAuthentication, shouldRetryRequest, toApiError } from '../apiErrors.js'
+import { SESSION_RESTORE_TIMEOUT } from '../sessionRestoration.js'
+import { getRecentWorkoutsWithFallback, normalizeFitnessHistoryResponse } from '../fitnessApi.js'
 
-export const API_BASE = import.meta.env.PROD
+export const API_BASE = import.meta.env?.PROD
   ? '/api'
-  : import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+  : import.meta.env?.VITE_API_URL || 'http://localhost:5000/api'
 const api = axios.create({ baseURL: API_BASE, timeout: 15000, withCredentials: true })
 let csrfToken = null
 let csrfRequest = null
@@ -14,10 +14,10 @@ api.interceptors.request.use(async (config) => {
   if (['post', 'put', 'patch', 'delete'].includes((config.method || 'get').toLowerCase())) {
     pending.clear()
     if (!csrfToken) {
-      csrfRequest ||= axios
-        .get(`${API_BASE}/auth/csrf`, { withCredentials: true, timeout: 15000 })
+      csrfRequest ||= api
+        .get('/auth/csrf')
         .then((res) => {
-          csrfToken = res.data.data.csrf_token
+          csrfToken = res.data.csrf_token
           return csrfToken
         })
         .finally(() => {
@@ -41,13 +41,15 @@ api.interceptors.response.use(
     return res.data
   },
   async (error) => {
+    // A nested CSRF read has already handled its own retry and error mapping.
+    if (!axios.isAxiosError(error)) return Promise.reject(error)
     const config = error.config
     if (
       config &&
       shouldRetryRequest(config.method, error, config.__retryCount || 0, config.retry !== false)
     ) {
       config.__retryCount = (config.__retryCount || 0) + 1
-      await new Promise((resolve) => window.setTimeout(resolve, 500))
+      await new Promise((resolve) => setTimeout(resolve, 500))
       return api.request(config)
     }
     if (
