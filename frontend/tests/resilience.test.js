@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import ErrorBoundary from '../src/ErrorBoundary.js'
-import { shouldClearAuthentication, toApiError } from '../src/apiErrors.js'
+import { shouldClearAuthentication, shouldRetryRequest, toApiError } from '../src/apiErrors.js'
 import { finiteDisplay, isIsoDate, isRecordArray, loadDashboardSection } from '../src/dashboardSections.js'
 import { beginSubmission, finishSubmission } from '../src/submissionGuard.js'
+import { restoreSession, SESSION_RESTORE_TIMEOUT } from '../src/sessionRestoration.js'
 
 function findElement(element, type) {
   if (!element || typeof element !== 'object') return null
@@ -82,8 +83,8 @@ test('API errors map common statuses without exposing server failures', () => {
   assert.match(toApiError(error(429, 'hidden'), '/login').message, /Too many requests/)
   const serverError = toApiError(error(500, 'database password leaked'), '/dashboard')
   assert.equal(serverError.message.includes('database password'), false)
-  assert.equal(toApiError({ code: 'ERR_NETWORK' }).message, 'Unable to reach FitTrack. Check your connection and try again.')
-  assert.match(toApiError({ code: 'ETIMEDOUT' }).message, /did not respond in time/)
+  assert.equal(toApiError({ code: 'ERR_NETWORK' }).message, 'Could not connect to FitTrack. Check your connection and try again.')
+  assert.match(toApiError({ code: 'ETIMEDOUT' }).message, /too long to respond/)
 })
 
 test('401 handling clears an invalid session but preserves failed-login form state', () => {
@@ -91,6 +92,45 @@ test('401 handling clears an invalid session but preserves failed-login form sta
   assert.equal(shouldClearAuthentication(401, '/auth/me'), true)
   assert.equal(shouldClearAuthentication(401, '/auth/login'), false)
   assert.equal(shouldClearAuthentication(403, '/profile'), false)
+})
+
+test('session restoration allows a delayed response and shows the wake message after 15 seconds', async () => {
+  const originalWindow = globalThis.window
+  globalThis.window = { setTimeout, clearTimeout }
+  let woke = false
+  try {
+    assert.equal(SESSION_RESTORE_TIMEOUT, 70000)
+    const result = await restoreSession(
+      () => new Promise(resolve => setTimeout(() => resolve({ data: { account: { id: 1 } } }), 25)),
+      () => { woke = true },
+      15,
+    )
+    assert.equal(woke, true)
+    assert.equal(result.data.account.id, 1)
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('session restoration preserves authentication failures and reports extended timeouts distinctly', () => {
+  assert.equal(toApiError({ response: { status: 401 } }, '/auth/me').status, 401)
+  const timeout = toApiError({ code: 'ECONNABORTED' }, '/auth/me')
+  assert.match(timeout.message, /too long to respond/)
+  assert.match(timeout.message, /waking up/)
+  assert.equal(timeout.status, undefined)
+})
+
+test('only transient safe GET requests receive one automatic retry', () => {
+  const timeout = { code: 'ETIMEDOUT' }
+  assert.equal(shouldRetryRequest('get', timeout), true)
+  assert.equal(shouldRetryRequest('GET', { response: { status: 503 } }), true)
+  assert.equal(shouldRetryRequest('get', timeout, 1), false)
+  assert.equal(shouldRetryRequest('get', timeout, 0, false), false)
+  assert.equal(shouldRetryRequest('get', { code: 'ERR_CANCELED' }), false)
+  for (const method of ['post', 'put', 'patch', 'delete']) {
+    assert.equal(shouldRetryRequest(method, timeout), false)
+  }
 })
 
 test('submission lock allows one mutation until its request finishes', () => {

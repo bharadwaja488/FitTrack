@@ -25,8 +25,8 @@ const expectedHealthMetrics = {
 
 // The guidance is concatenated directly after "Password" in the input's
 // accessible name, without whitespace. Match that accessible-name prefix.
-const passwordField = page => page.getByRole('textbox', { name: /^Password/ })
-const confirmPasswordField = page => page.getByRole('textbox', { name: 'Confirm password', exact: true })
+const passwordField = page => page.getByLabel(/^Password/)
+const confirmPasswordField = page => page.getByLabel('Confirm password', { exact: true })
 
 function redactCleanupOutput(value) {
   if (value == null) return ''
@@ -131,6 +131,9 @@ test('complete disposable account journey and responsive checkpoints', async ({ 
     await expect(tdeeCard).toBeVisible()
     await expect(tdeeCard).toContainText(expectedHealthMetrics.tdee)
 
+    await page.getByRole('link', { name: 'Health Metrics', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Health Metrics' })).toBeVisible()
+    await expect(page.getByText('BMR × 1.55')).toBeVisible()
     await page.goto('/app/profile')
     await page.getByLabel('Full name').fill('FitTrack E2E Edited')
     await page.getByRole('button', { name: /Save profile|Update profile/ }).click()
@@ -278,8 +281,8 @@ test('complete disposable account journey and responsive checkpoints', async ({ 
     await expect(saveChangesButton).toHaveCount(1)
     await saveChangesButton.click()
     await expect(activityHistory.getByText('E2E Edited Workout', { exact: true })).toBeVisible()
-    const activityFromDate = activityHistory.getByRole('textbox', { name: 'From', exact: true })
-    const activityToDate = activityHistory.getByRole('textbox', { name: 'To', exact: true })
+    const activityFromDate = activityHistory.getByLabel('From', { exact: true })
+    const activityToDate = activityHistory.getByLabel('To', { exact: true })
     await expect(activityFromDate).toHaveCount(1)
     await expect(activityToDate).toHaveCount(1)
     await activityFromDate.fill(today)
@@ -288,12 +291,16 @@ test('complete disposable account journey and responsive checkpoints', async ({ 
     await expect(activityHistory.getByText('E2E Edited Workout', { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('activity-success.png'), fullPage: true })
 
+    await page.goto('/app')
+    await page.getByRole('button', { name: 'Distance', exact: true }).click()
+    await page.getByRole('button', { name: '30 days', exact: true }).click()
+    await expect(page.locator('.chart[aria-label="Distance"] .recharts-area-dot')).toHaveCount(1)
     await page.goto('/app/history')
     await expect(page.getByRole('heading', { name: 'My History', exact: true })).toBeVisible()
     const historyRecords = page.locator('.records-panel')
     await expect(historyRecords.getByText('E2E Edited Workout', { exact: true })).toBeVisible()
-    const fromDate = page.getByRole('textbox', { name: 'From', exact: true })
-    const toDate = page.getByRole('textbox', { name: 'To', exact: true })
+    const fromDate = page.getByLabel('From', { exact: true })
+    const toDate = page.getByLabel('To', { exact: true })
     await expect(fromDate).toHaveCount(1)
     await expect(toDate).toHaveCount(1)
     await fromDate.fill(today)

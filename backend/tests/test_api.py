@@ -114,7 +114,7 @@ def test_password_strength_validation():
 def test_private_routes_require_an_authenticated_session():
     client = create_app().test_client()
     for endpoint in ("/api/auth/me", "/api/profile", "/api/fitness", "/api/fitness/history",
-                     "/api/dashboard/summary", "/api/dashboard/activity"):
+                     "/api/fitness/recent-workouts", "/api/dashboard/summary", "/api/dashboard/activity"):
         response = client.get(endpoint)
         assert response.status_code == 401, endpoint
 

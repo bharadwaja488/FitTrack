@@ -7,6 +7,17 @@ export function shouldClearAuthentication(status, url = '') {
   return status === 401 && !String(url).includes('/auth/login')
 }
 
+export function shouldRetryRequest(method, error, retryCount = 0, retryEnabled = true) {
+  const verb = String(method || 'get').toLowerCase()
+  const transient = error?.code !== 'ERR_CANCELED' && (
+    error?.code === 'ECONNABORTED'
+    || error?.code === 'ETIMEDOUT'
+    || !error?.response
+    || error.response.status >= 500
+  )
+  return retryEnabled && verb === 'get' && retryCount < 1 && transient
+}
+
 export function toApiError(error, url = '') {
   const status = error?.response?.status
   let message
@@ -28,11 +39,11 @@ export function toApiError(error, url = '') {
   } else if (status) {
     message = responseMessage(error) || 'The request could not be completed.'
   } else if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
-    message = 'FitTrack did not respond in time. Check your connection and try again.'
+    message = 'FitTrack took too long to respond. The service may still be waking up; please try again.'
   } else if (error?.code === 'ERR_CANCELED') {
     message = 'The request was canceled.'
   } else {
-    message = 'Unable to reach FitTrack. Check your connection and try again.'
+    message = 'Could not connect to FitTrack. Check your connection and try again.'
   }
 
   const normalized = new Error(message)

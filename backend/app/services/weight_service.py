@@ -38,7 +38,24 @@ def validate_weight(value):
     return weight
 
 
-def list_weight_records(account_id, start=None, end=None):
+def _present_weight(row):
+    return {
+        "record_id": row["record_id"],
+        "weight_kg": float(row["weight_kg"]),
+        "recorded_at": row["recorded_at"].isoformat(sep=" "),
+    }
+
+
+def _saved_weight(cur, user_id, record_id):
+    # Read the stored precision in the same transaction as the owned write.
+    cur.execute(
+        "SELECT record_id,weight_kg,recorded_at FROM weight_records WHERE user_id=%s AND record_id=%s",
+        (user_id, record_id),
+    )
+    return _present_weight(cur.fetchone())
+
+
+def _weight_rows(cur, account_id, start, end):
     sql = (
         "SELECT wr.record_id,wr.weight_kg,wr.recorded_at FROM weight_records wr "
         "JOIN users u ON u.user_id=wr.user_id WHERE u.account_id=%s"
@@ -51,27 +68,23 @@ def list_weight_records(account_id, start=None, end=None):
         sql += " AND wr.recorded_at < %s"
         args.append(end)
     sql += " ORDER BY wr.recorded_at DESC,wr.record_id DESC"
+    cur.execute(sql, tuple(args))
+    return cur.fetchall()
+
+
+def list_weight_records(account_id, start=None, end=None):
     with connection() as (_, cur):
-        cur.execute(sql, tuple(args))
-        rows = cur.fetchall()
-    for row in rows:
-        row["weight_kg"] = float(row["weight_kg"])
-        row["recorded_at"] = row["recorded_at"].isoformat(sep=" ")
-    return rows
+        return [_present_weight(row) for row in _weight_rows(cur, account_id, start, end)]
 
 
 def weight_overview(account_id, start=None, end=None):
-    rows = list_weight_records(account_id, start, end)
-    progress_rows = [
-        {"weight_kg": row["weight_kg"], "recorded_at": datetime.fromisoformat(row["recorded_at"])}
-        for row in rows
-    ]
     with connection() as (_, cur):
+        rows = _weight_rows(cur, account_id, start, end)
         cur.execute("SELECT weight FROM users WHERE account_id=%s", (account_id,))
         profile = cur.fetchone()
     return {
-        "records": rows,
-        "trend": weight_trend(progress_rows),
+        "records": [_present_weight(row) for row in rows],
+        "trend": weight_trend(rows),
         "current_weight_kg": float(profile["weight"]) if profile else None,
     }
 
@@ -89,8 +102,9 @@ def add_weight_record(account_id, weight, recorded_at):
         )
         record_id = cur.lastrowid
         _sync_profile_to_latest_weight(cur, profile["user_id"])
+        saved = _saved_weight(cur, profile["user_id"], record_id)
         conn.commit()
-    return next(row for row in list_weight_records(account_id) if row["record_id"] == record_id)
+    return saved
 
 
 def update_weight_record(account_id, record_id, weight, recorded_at):
@@ -110,8 +124,9 @@ def update_weight_record(account_id, record_id, weight, recorded_at):
             (weight, recorded_at, record_id),
         )
         _sync_profile_to_latest_weight(cur, owned["user_id"])
+        saved = _saved_weight(cur, owned["user_id"], record_id)
         conn.commit()
-    return next(row for row in list_weight_records(account_id) if row["record_id"] == record_id)
+    return saved
 
 
 def delete_weight_record(account_id, record_id):

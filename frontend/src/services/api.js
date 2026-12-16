@@ -1,20 +1,28 @@
 import axios from 'axios'
-import { shouldClearAuthentication, toApiError } from '../apiErrors'
+import { shouldClearAuthentication, shouldRetryRequest, toApiError } from '../apiErrors'
+import { SESSION_RESTORE_TIMEOUT } from '../sessionRestoration'
+import { getRecentWorkoutsWithFallback, normalizeFitnessHistoryResponse } from '../fitnessApi'
 
 export const API_BASE = import.meta.env.PROD
   ? '/api'
-  : (import.meta.env.VITE_API_URL || 'http://localhost:5000/api')
+  : import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 const api = axios.create({ baseURL: API_BASE, timeout: 15000, withCredentials: true })
 let csrfToken = null
 let csrfRequest = null
 
-api.interceptors.request.use(async config => {
+api.interceptors.request.use(async (config) => {
   if (['post', 'put', 'patch', 'delete'].includes((config.method || 'get').toLowerCase())) {
+    pending.clear()
     if (!csrfToken) {
-      csrfRequest ||= axios.get(`${API_BASE}/auth/csrf`, { withCredentials: true }).then(res => {
-        csrfToken = res.data.data.csrf_token
-        return csrfToken
-      }).finally(() => { csrfRequest = null })
+      csrfRequest ||= axios
+        .get(`${API_BASE}/auth/csrf`, { withCredentials: true, timeout: 15000 })
+        .then((res) => {
+          csrfToken = res.data.data.csrf_token
+          return csrfToken
+        })
+        .finally(() => {
+          csrfRequest = null
+        })
       await csrfRequest
     }
     config.headers['X-CSRF-Token'] = csrfToken
@@ -22,41 +30,84 @@ api.interceptors.request.use(async config => {
   return config
 })
 
-api.interceptors.response.use(res => {
-  if (/\/auth\/(login|register|logout|reset-password)$/.test(res.config.url || '') || /\/settings\/(account|password)$/.test(res.config.url || '')) csrfToken = null
-  return res.data
-}, error => {
-  if (shouldClearAuthentication(error.response?.status, error.config?.url || '')) {
-    csrfToken = null
-    window.dispatchEvent(new Event('fittrack:unauthorized'))
-  }
-  return Promise.reject(toApiError(error, error.config?.url || ''))
-})
+api.interceptors.response.use(
+  (res) => {
+    if (res.config.method !== 'get') pending.clear()
+    if (
+      /\/auth\/(login|register|logout|reset-password)$/.test(res.config.url || '') ||
+      /\/settings\/(account|password)$/.test(res.config.url || '')
+    )
+      csrfToken = null
+    return res.data
+  },
+  async (error) => {
+    const config = error.config
+    if (
+      config &&
+      shouldRetryRequest(config.method, error, config.__retryCount || 0, config.retry !== false)
+    ) {
+      config.__retryCount = (config.__retryCount || 0) + 1
+      await new Promise((resolve) => window.setTimeout(resolve, 500))
+      return api.request(config)
+    }
+    if (
+      !config?.restoringSession &&
+      shouldClearAuthentication(error.response?.status, error.config?.url || '')
+    ) {
+      csrfToken = null
+      window.dispatchEvent(new Event('fittrack:unauthorized'))
+    }
+    if (error.response?.data?.error?.code === 'csrf_failed') csrfToken = null
+    return Promise.reject(toApiError(error, error.config?.url || ''))
+  },
+)
+
+// Only share identical pending reads. A write invalidates all earlier reads,
+// including requests made by the previous session.
+const pending = new Map()
+function read(path, config) {
+  const key = JSON.stringify([path, config])
+  if (pending.has(key)) return pending.get(key)
+  const request = api.get(path, config).finally(() => {
+    if (pending.get(key) === request) pending.delete(key)
+  })
+  pending.set(key, request)
+  return request
+}
 
 export const authApi = {
-  providers: () => api.get('/auth/providers'),
-  me: () => api.get('/auth/me'),
-  register: data => api.post('/auth/register', data),
-  login: data => api.post('/auth/login', data),
+  providers: () => read('/auth/providers'),
+  me: (restoringSession = false) =>
+    read('/auth/me', { timeout: SESSION_RESTORE_TIMEOUT, retry: false, restoringSession }),
+  register: (data) => api.post('/auth/register', data),
+  login: (data) => api.post('/auth/login', data),
   logout: () => api.post('/auth/logout'),
-  forgot: data => api.post('/auth/forgot-password', data),
-  reset: data => api.post('/auth/reset-password', data),
+  forgot: (data) => api.post('/auth/forgot-password', data),
+  reset: (data) => api.post('/auth/reset-password', data),
 }
-export const getProfile = () => api.get('/profile')
-export const saveProfile = data => api.put('/profile', data)
-export const getGoal = () => api.get('/goals')
-export const saveGoal = data => api.put('/goals', data)
-export const setGoalStatus = status => api.patch('/goals/status', { status })
-export const getWeightHistory = params => api.get('/weight', { params })
-export const addWeight = data => api.post('/weight', data)
+export const getProfile = () => read('/profile')
+export const saveProfile = (data) => api.put('/profile', data)
+export const getGoal = () => read('/goals')
+export const saveGoal = (data) => api.put('/goals', data)
+export const setGoalStatus = (status) => api.patch('/goals/status', { status })
+export const getWeightHistory = (params) => read('/weight', { params })
+export const addWeight = (data) => api.post('/weight', data)
 export const updateWeight = (recordId, data) => api.put(`/weight/${recordId}`, data)
-export const deleteWeight = recordId => api.delete(`/weight/${recordId}`)
-export const getSummary = () => api.get('/dashboard/summary')
-export const getActivity = period => api.get('/dashboard/activity', { params: { period } })
-export const getFitness = params => api.get('/fitness/history', { params })
-export const createFitness = data => api.post('/fitness', data)
+export const deleteWeight = (recordId) => api.delete(`/weight/${recordId}`)
+export const getSummary = () => read('/dashboard/summary')
+export const getActivity = (period) => read('/dashboard/activity', { params: { period } })
+export const getFitness = async (params) =>
+  normalizeFitnessHistoryResponse(await read('/fitness/history', { params }), params)
+export const getRecentWorkouts = (params) =>
+  getRecentWorkoutsWithFallback(
+    params,
+    (requestParams) => read('/fitness/recent-workouts', { params: requestParams }),
+    (requestParams) => read('/fitness/history', { params: requestParams }),
+  )
+export const createFitness = (data) => api.post('/fitness', data)
 export const updateFitness = (recordId, data) => api.put(`/fitness/${recordId}`, data)
-export const deleteFitness = recordId => api.delete(`/fitness/${recordId}`)
-export const saveDailyStepGoal = daily_step_goal => api.put('/fitness/step-goal', { daily_step_goal })
-export const changePassword = data => api.put('/settings/password', data)
-export const deleteAccount = data => api.delete('/settings/account', { data: { ...data, confirmation: 'DELETE' } })
+export const deleteFitness = (recordId) => api.delete(`/fitness/${recordId}`)
+export const saveDailyStepGoal = (daily_step_goal) => api.put('/fitness/step-goal', { daily_step_goal })
+export const changePassword = (data) => api.put('/settings/password', data)
+export const deleteAccount = (data) =>
+  api.delete('/settings/account', { data: { ...data, confirmation: 'DELETE' } })
