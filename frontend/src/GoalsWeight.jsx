@@ -23,6 +23,7 @@ import {
 import { beginSubmission, finishSubmission } from './submissionGuard'
 import { Empty, MetricCard, PageTitle, today } from './UI'
 import TrendChart from './TrendChart'
+import { applyConfirmedWeight } from './weightHistory'
 export default function GoalsWeight({ notify }) {
   const [profile, setProfile] = useState(null)
   const [goalData, setGoalData] = useState(null)
@@ -38,17 +39,23 @@ export default function GoalsWeight({ notify }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const loadId = useRef(0)
+  const goalBusy = busy || loading || Boolean(loadError)
   const submissionLock = useRef(false)
   const goalFormInitialized = useRef(false)
 
   const load = useCallback(async () => {
+    const id = ++loadId.current
     setLoading(true)
+    setLoadError('')
     try {
       const [profileResponse, goalResponse, weightResponse] = await Promise.all([
         getProfile(),
         getGoal(),
         getWeightHistory(),
       ])
+      if (id !== loadId.current) return
       const nextProfile = profileResponse.data.profile
       const nextGoalData = goalResponse.data
       setProfile(nextProfile)
@@ -70,16 +77,16 @@ export default function GoalsWeight({ notify }) {
           confirm_calorie_target: Boolean(nextGoalData.goal?.daily_calorie_target),
         }))
       }
-      setError('')
     } catch (requestError) {
-      setError(requestError.message)
+      if (id === loadId.current) setLoadError(requestError.message)
     } finally {
-      setLoading(false)
+      if (id === loadId.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     load()
+    return () => { loadId.current++ }
   }, [load])
 
   const goal = goalData?.goal
@@ -126,7 +133,7 @@ export default function GoalsWeight({ notify }) {
 
   const submitGoal = async (event) => {
     event.preventDefault()
-    if (!beginSubmission(submissionLock)) return
+    if (goalBusy || !beginSubmission(submissionLock)) return
     setError('')
     if (
       goal &&
@@ -171,10 +178,13 @@ export default function GoalsWeight({ notify }) {
     setError('')
     setBusy(true)
     try {
-      await addWeight({ weight_kg: Number(weightForm.weight_kg), recorded_at: weightForm.recorded_at })
+      const { data } = await addWeight({
+        weight_kg: Number(weightForm.weight_kg), recorded_at: weightForm.recorded_at,
+      })
+      setRecords(current => applyConfirmedWeight(current, data.record))
       setWeightForm({ weight_kg: '', recorded_at: today() })
       notify('Weight entry saved')
-      await load()
+      void load()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -189,13 +199,14 @@ export default function GoalsWeight({ notify }) {
     setError('')
     setBusy(true)
     try {
-      await updateWeight(editing.record_id, {
+      const { data } = await updateWeight(editing.record_id, {
         weight_kg: Number(editing.weight_kg),
         recorded_at: editing.recorded_at,
       })
+      setRecords(current => applyConfirmedWeight(current, data.record))
       setEditing(null)
       notify('Weight entry corrected')
-      await load()
+      void load()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -211,8 +222,9 @@ export default function GoalsWeight({ notify }) {
     setBusy(true)
     try {
       await deleteWeight(recordId)
+      setRecords(current => current.filter(record => record.record_id !== recordId))
       notify('Weight entry deleted')
-      await load()
+      void load()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -262,10 +274,16 @@ export default function GoalsWeight({ notify }) {
           {error}
         </div>
       )}
+      {profile && loadError && (
+        <div className="form-error page-error" role="alert">
+          Progress may be out of date. {loadError}{' '}
+          <button className="text-link" onClick={load}>Refresh progress</button>
+        </div>
+      )}
       {!profile ? (
-        error ? (
+        loadError ? (
           <section className="panel">
-            <p>Unable to load your profile, goals and weight history.</p>
+            <p role="alert">Unable to load your profile, goals and weight history. {loadError}</p>
             <button className="button button-primary" onClick={load}>
               Try again
             </button>
@@ -391,7 +409,7 @@ export default function GoalsWeight({ notify }) {
                   This estimate is for tracking only. Weight changes alone cannot tell you how much
                   muscle you gained.
                 </small>
-                <button className="button button-primary form-submit" disabled={busy}>
+                <button className="button button-primary form-submit" disabled={goalBusy}>
                   {busy ? 'Saving…' : goal ? 'Update goal' : 'Save goal'}
                 </button>
               </form>
@@ -401,19 +419,19 @@ export default function GoalsWeight({ notify }) {
                     {goal.status.replace('_', ' ')}
                   </span>
                   {goal.status === 'active' && (
-                    <button className="text-link" disabled={busy} onClick={() => changeStatus('paused')}>
+                    <button className="text-link" disabled={goalBusy} onClick={() => changeStatus('paused')}>
                       Pause
                     </button>
                   )}
                   {goal.status === 'paused' && (
-                    <button className="text-link" disabled={busy} onClick={() => changeStatus('active')}>
+                    <button className="text-link" disabled={goalBusy} onClick={() => changeStatus('active')}>
                       Resume
                     </button>
                   )}
                   {!['completed', 'cancelled'].includes(goal.status) && (
                     <button
                       className="text-link goal-cancel"
-                      disabled={busy}
+                      disabled={goalBusy}
                       onClick={() => changeStatus('cancelled')}
                     >
                       Cancel goal
@@ -463,7 +481,9 @@ export default function GoalsWeight({ notify }) {
                       required
                     />
                   </label>
-                  <small className="field-note">Only dated weigh-ins appear in your history.</small>
+                  <small className="field-note" role="status">
+                    {loading ? 'Updating goal and progress…' : 'Only dated weigh-ins appear in your history.'}
+                  </small>
                   <button className="button button-primary form-submit" disabled={busy}>
                     Save weight
                   </button>
@@ -654,6 +674,7 @@ export default function GoalsWeight({ notify }) {
                             <button
                               className="text-link"
                               aria-label="Edit weight"
+                              disabled={busy}
                               onClick={() =>
                                 setEditing({
                                   record_id: record.record_id,
