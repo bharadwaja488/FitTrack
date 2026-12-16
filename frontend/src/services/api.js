@@ -6,7 +6,9 @@ import { getRecentWorkoutsWithFallback, normalizeFitnessHistoryResponse } from '
 export const API_BASE = import.meta.env?.PROD
   ? '/api'
   : import.meta.env?.VITE_API_URL || 'http://localhost:5000/api'
-const api = axios.create({ baseURL: API_BASE, timeout: 15000, withCredentials: true })
+// Allow for a delayed upstream response plus the database operation.
+// Writes must never be replayed automatically, even on timeout.
+const api = axios.create({ baseURL: API_BASE, timeout: 35000, withCredentials: true })
 let csrfToken = null
 let csrfRequest = null
 
