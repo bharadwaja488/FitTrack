@@ -35,3 +35,33 @@ test('a transient CSRF failure retries the token read, then submits login once',
     axios.defaults.adapter = original
   }
 })
+
+
+test('session rotations supply the next CSRF token without an extra GET', async () => {
+  const original = axios.defaults.adapter
+  const calls = []
+  axios.defaults.adapter = async config => {
+    calls.push([config.url, config.headers.get('X-CSRF-Token')])
+    const token = config.url === '/auth/login' ? 'session' : 'rotated'
+    return {
+      config, status: 200, headers: { 'x-csrf-token': token },
+      data: { data: { csrf_token: 'initial' } },
+    }
+  }
+  try {
+    const { authApi, changePassword } = await import('../src/services/api.js?rotation')
+    await authApi.register({})
+    await authApi.login({})
+    await changePassword({})
+    await authApi.logout()
+    assert.deepEqual(calls, [
+      ['/auth/csrf', undefined],
+      ['/auth/register', 'initial'],
+      ['/auth/login', 'initial'],
+      ['/settings/password', 'session'],
+      ['/auth/logout', 'rotated'],
+    ])
+  } finally {
+    axios.defaults.adapter = original
+  }
+})

@@ -91,6 +91,7 @@ export default function ActivityTracking({ notify }) {
   const workoutsRequestId = useRef(0)
   const goalEdited = useRef(false)
   const summaryId = useRef(0)
+  const weeklyId = useRef(0)
 
   const load = useCallback(async () => {
     const requestId = ++historyRequestId.current
@@ -186,8 +187,10 @@ export default function ActivityTracking({ notify }) {
         if (id === summaryId.current) setSummaryLoading(false)
       })
     if (summaryOnly) return summaryTask
+    const weekRequest = ++weeklyId.current
     const weeklyTask = getActivity('week')
       .then((response) => {
+        if (weekRequest !== weeklyId.current) return
         const data = response?.data
         const valid = Array.isArray(data)
         setWeekly(
@@ -199,13 +202,16 @@ export default function ActivityTracking({ notify }) {
         }))
       })
       .catch((requestError) => {
+        if (weekRequest !== weeklyId.current) return
         setWeekly([])
         setLoadErrors((current) => ({
           ...current,
           weekly: requestError.message || 'Could not load the weekly activity trend.',
         }))
       })
-      .finally(() => setWeeklyLoading(false))
+      .finally(() => {
+        if (weekRequest === weeklyId.current) setWeeklyLoading(false)
+      })
     await Promise.all([summaryTask, weeklyTask])
   }, [])
 
@@ -222,12 +228,13 @@ export default function ActivityTracking({ notify }) {
   ]
     .filter(Boolean)
     .join(' ')
-  const refreshActivity = async (type) => {
-    const requests = [loadMetrics()]
-    if (page === 1) requests.push(load())
+  // A completed write unlocks the editor. Each panel handles its own
+  // refresh errors and ignores responses superseded by a newer save.
+  const refreshActivity = (type) => {
+    void loadMetrics()
+    if (page === 1) void load()
     else setPage(1)
-    if (type === 'workout') requests.push(loadRecentWorkouts())
-    await Promise.all(requests)
+    if (type === 'workout') void loadRecentWorkouts()
   }
 
   const weeklyTotals = useMemo(
@@ -283,7 +290,7 @@ export default function ActivityTracking({ notify }) {
         notify?.('Activity record saved')
       }
       cancelEdit()
-      await refreshActivity(payload.record_type)
+      refreshActivity(payload.record_type)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -323,7 +330,7 @@ export default function ActivityTracking({ notify }) {
       await deleteFitness(row.record_id)
       notify?.('Activity record deleted')
       if (editingId === row.record_id) cancelEdit()
-      await refreshActivity(row.record_type)
+      refreshActivity(row.record_type)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -341,7 +348,7 @@ export default function ActivityTracking({ notify }) {
       await saveDailyStepGoal(Number(stepGoal))
       goalEdited.current = false
       notify?.('Daily step goal saved')
-      await loadMetrics({ summaryOnly: true })
+      void loadMetrics({ summaryOnly: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -392,9 +399,9 @@ export default function ActivityTracking({ notify }) {
                 <Footprints size={17} />
               </span>
             </div>
-            <div className="step-count">
+            <div className="step-count" aria-busy={summaryLoading}>
               <strong>
-                {summaryLoading || steps == null || !Number.isFinite(steps)
+                {(summaryLoading && !summary) || steps == null || !Number.isFinite(steps)
                   ? '—'
                   : steps.toLocaleString()}
               </strong>
@@ -453,31 +460,31 @@ export default function ActivityTracking({ notify }) {
               </button>
             </form>
           </article>
-          <div className="stats-grid activity-stats">
+          <div className="stats-grid activity-stats" aria-busy={weeklyLoading}>
             <Metric
               icon={Footprints}
               label="THIS WEEK · STEPS"
-              value={weeklyLoading ? '—' : weeklyTotals.steps.toLocaleString()}
+              value={weeklyLoading && !weekly.length ? '—' : weeklyTotals.steps.toLocaleString()}
               note="Daily records over the last 7 days"
             />
             <Metric
               icon={Bike}
               label="THIS WEEK · CARDIO"
-              value={weeklyLoading ? '—' : weeklyTotals.distance.toFixed(1)}
+              value={weeklyLoading && !weekly.length ? '—' : weeklyTotals.distance.toFixed(1)}
               unit=" km"
               note="Walking, running, jogging and cycling"
             />
             <Metric
               icon={Timer}
               label="THIS WEEK · DURATION"
-              value={weeklyLoading ? '—' : weeklyTotals.minutes.toLocaleString()}
+              value={weeklyLoading && !weekly.length ? '—' : weeklyTotals.minutes.toLocaleString()}
               unit=" min"
               note="Recorded exercise time"
             />
             <Metric
               icon={Flame}
               label="THIS WEEK · EXERCISE"
-              value={weeklyLoading ? '—' : Math.round(weeklyTotals.calories).toLocaleString()}
+              value={weeklyLoading && !weekly.length ? '—' : Math.round(weeklyTotals.calories).toLocaleString()}
               unit=" kcal"
               note="Manually recorded calories"
             />
@@ -687,7 +694,7 @@ export default function ActivityTracking({ notify }) {
                   <option value="duration">Exercise minutes</option>
                 </select>
               </div>
-              {weeklyLoading ? (
+              {weeklyLoading && !weekly.length ? (
                 <div className="loading-panel">
                   <span className="spinner" /> Loading weekly activity…
                 </div>
@@ -807,7 +814,7 @@ export default function ActivityTracking({ notify }) {
                         <button
                           className="icon-button"
                           aria-label={`Edit ${ActivityName({ row })}`}
-                          disabled={busy}
+                          disabled={busy || historyRefreshing}
                           onClick={() => edit(row)}
                         >
                           <Pencil size={14} />
@@ -815,7 +822,7 @@ export default function ActivityTracking({ notify }) {
                         <button
                           className="icon-button danger"
                           aria-label={`Delete ${ActivityName({ row })}`}
-                          disabled={busy}
+                          disabled={busy || historyRefreshing}
                           onClick={() => remove(row)}
                         >
                           <Trash2 size={14} />

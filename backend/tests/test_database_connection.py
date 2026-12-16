@@ -55,7 +55,7 @@ def test_request_reuses_connection_with_separate_transactions(monkeypatch):
     second = Mock(in_transaction=False)
     connect = Mock(side_effect=[first, second])
     monkeypatch.setattr(database.mysql.connector, "connect", connect)
-    with app.test_request_context():
+    with app.test_request_context(method="POST"):
         with database.connection() as (auth, _):
             assert auth is first
         first.rollback.assert_called_once()
@@ -93,7 +93,8 @@ def test_reuse_only_after_reset_and_drop_unhealthy_sessions(monkeypatch, failure
     monkeypatch.setattr("app.Config.DB_REUSE_CONNECTIONS", True)
     app = create_app()
     first, second = Mock(in_transaction=False), Mock(in_transaction=False)
-    first.is_connected.side_effect = [True, failure != "stale"]
+    if failure == "stale":
+        first.cursor.side_effect = [Mock(), Mock(), database.mysql.connector.OperationalError("stale")]
     if failure == "reset":
         first.reset_session.side_effect = [None, database.mysql.connector.Error("reset failed")]
     connect = Mock(side_effect=[first, second])
@@ -107,3 +108,42 @@ def test_reuse_only_after_reset_and_drop_unhealthy_sessions(monkeypatch, failure
     assert first.reset_session.call_count == 2
     first.close.assert_called_once()
     second.reset_session.assert_called_once()
+
+
+def test_authenticated_get_reuses_cursor_until_response_closes(monkeypatch):
+    monkeypatch.setattr("app.Config.DB_REUSE_CONNECTIONS", True)
+    app = create_app()
+    conn = Mock(in_transaction=True)
+    cursor = conn.cursor.return_value
+    cursor.fetchone.side_effect = [{"account_id": 12, "session_version": 3}, None]
+    monkeypatch.setattr(database.mysql.connector, "connect", Mock(return_value=conn))
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update(account_id=12, session_version=3)
+    response = client.get("/api/profile")
+    assert response.status_code == 200
+    assert cursor.execute.call_count == 2
+    conn.cursor.assert_called_once_with(dictionary=True)
+    conn.is_connected.assert_not_called()
+    conn.reset_session.assert_not_called()
+    response.close()
+    cursor.close.assert_called_once()
+    conn.rollback.assert_called_once()
+    conn.reset_session.assert_called_once()
+
+
+def test_invalid_session_does_not_run_or_recycle_protected_query(monkeypatch):
+    monkeypatch.setattr("app.Config.DB_REUSE_CONNECTIONS", True)
+    app = create_app()
+    conn = Mock(in_transaction=True)
+    conn.cursor.return_value.fetchone.return_value = {"account_id": 12, "session_version": 4}
+    monkeypatch.setattr(database.mysql.connector, "connect", Mock(return_value=conn))
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update(account_id=12, session_version=3)
+    response = client.get("/api/profile")
+    assert response.status_code == 401
+    response.close()
+    conn.cursor.return_value.execute.assert_called_once()
+    conn.close.assert_called_once()
+    conn.reset_session.assert_not_called()

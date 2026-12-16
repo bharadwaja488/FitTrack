@@ -41,7 +41,9 @@ def login():
     account = account_service.login(data.get("email"), data.get("password"))
     if not account:
         return jsonify({"error": {"code": "invalid_credentials", "message": "Email or password is incorrect."}}), 401
-    return jsonify({"data": {"account": account}})
+    response = jsonify({"data": {"account": account}})
+    response.headers["X-CSRF-Token"] = csrf_token()
+    return response
 
 
 @bp.post("/auth/logout")
