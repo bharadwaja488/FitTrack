@@ -7,6 +7,7 @@ test('a transient CSRF failure retries the token read, then submits login once',
   const calls = []
   let offline = false
   axios.defaults.adapter = async config => {
+    assert.equal(config.timeout, 35000)
     calls.push([config.method, new URL(axios.getUri(config)).pathname])
     if (offline || calls.length === 1) {
       throw new axios.AxiosError('timeout', 'ECONNABORTED', config)
