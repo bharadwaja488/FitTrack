@@ -162,6 +162,12 @@ def validate_security_config(config):
         trusted_proxy_hops = -1
     if trusted_proxy_hops != 0:
         issues.append("TRUSTED_PROXY_HOPS: set it to 0; X-Forwarded-For and X-Forwarded-Proto are not trusted.")
+    brevo_key = config.get("BREVO_API_KEY")
+    sender = config.get("BREVO_SENDER_EMAIL")
+    if bool(brevo_key) != bool(sender):
+        issues.append("BREVO_API_KEY and BREVO_SENDER_EMAIL must be provided together.")
+    if sender and not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", sender):
+        issues.append("BREVO_SENDER_EMAIL must be a verified sender email address.")
     mail_fields = (config.get("MAIL_SERVER"), config.get("MAIL_USERNAME"), config.get("MAIL_PASSWORD"))
     if any(mail_fields) and not all(mail_fields):
         missing_mail = [key for key in ("MAIL_SERVER", "MAIL_USERNAME", "MAIL_PASSWORD")
@@ -231,6 +237,7 @@ def frontend_origins(environment, frontend_url, configured_origins):
 class Config:
     ENVIRONMENT = resolve_environment()
     IS_PRODUCTION = ENVIRONMENT in {"prod", "production"}
+    DB_REUSE_CONNECTIONS = IS_PRODUCTION
     DB_HOST = os.getenv("DB_HOST")
     DB_USER = os.getenv("DB_USER")
     DB_PASSWORD = os.getenv("DB_PASSWORD")
@@ -260,7 +267,10 @@ class Config:
     MAIL_PASSWORD = os.getenv("MAIL_PASSWORD", "")
     MAIL_PORT = _environment_integer("MAIL_PORT", "587")
     MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "true").lower() == "true"
-    MAIL_ENABLED = bool(MAIL_SERVER and MAIL_USERNAME and MAIL_PASSWORD)
+    BREVO_API_KEY = os.getenv("BREVO_API_KEY", "").strip()
+    BREVO_SENDER_EMAIL = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+    MAIL_ENABLED = bool((BREVO_API_KEY and BREVO_SENDER_EMAIL) or
+                        (MAIL_SERVER and MAIL_USERNAME and MAIL_PASSWORD))
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"

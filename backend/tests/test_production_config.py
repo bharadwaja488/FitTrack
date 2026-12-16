@@ -280,3 +280,13 @@ def test_application_startup_validates_production_settings(monkeypatch):
     with pytest.raises(RuntimeError, match="SECRET_KEY") as error:
         create_app()
     assert "private-value" not in str(error.value)
+
+
+def test_brevo_requires_a_verified_sender_address_and_never_reports_key_values():
+    config = production_config(BREVO_API_KEY="test-provider-value")
+    with pytest.raises(ProductionConfigurationError) as exc:
+        validate_security_config(config)
+    assert "BREVO_SENDER_EMAIL" in str(exc.value)
+    assert "test-provider-value" not in str(exc.value)
+    config["BREVO_SENDER_EMAIL"] = "sender@example.com"
+    validate_security_config(config)

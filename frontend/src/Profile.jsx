@@ -14,7 +14,7 @@ const blankProfile = {
   activity_level: 'moderate',
 }
 export default function ProfileEditor({ onboarding = false, notify }) {
-  const { account, refresh } = useAuth()
+  const { account, setAccount } = useAuth()
   const navigate = useNavigate()
   const [form, setForm] = useState({ ...blankProfile, full_name: account?.full_name || '' })
   const [loading, setLoading] = useState(!onboarding)
@@ -75,13 +75,17 @@ export default function ProfileEditor({ onboarding = false, notify }) {
 
     setBusy(true)
     try {
-      await saveProfile({
+      const { data } = await saveProfile({
         ...form,
         age: Number(ageText),
         height: Number(form.height),
         weight: weightValue,
       })
-      await refresh()
+      setAccount((current) =>
+        current && current.account_id === account.account_id
+          ? { ...current, profile: data.profile, full_name: data.profile.name, has_profile: true }
+          : current,
+      )
       notify(onboarding ? 'Your personal profile is ready.' : 'Profile updated')
       navigate('/app')
     } catch (requestError) {

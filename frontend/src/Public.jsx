@@ -10,7 +10,7 @@ import {
   Target,
   Activity,
 } from 'lucide-react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE, authApi } from './services/api'
 import { useAuth } from './AuthContext'
 import { Brand } from './UI'
@@ -389,14 +389,15 @@ export function ForgotPassword() {
   const submit = async (e) => {
     e.preventDefault()
     setError('')
+    setMessage('')
     setBusy(true)
     try {
       const r = await authApi.forgot({ email })
-      setMessage(
-        r.data.mail_configured
-          ? 'If the address belongs to an account, reset instructions are on their way.'
-          : 'Password reset email is unavailable on this server.',
-      )
+      if (r.data.mail_configured) {
+        setMessage('If this email is registered, check your inbox and spam folder for a link valid for 30 minutes.')
+      } else {
+        setError('Password reset email is unavailable on this server.')
+      }
     } catch (e) {
       setError(e.message)
     } finally {
@@ -443,6 +444,8 @@ export function ForgotPassword() {
   )
 }
 export function ResetPassword({ notify }) {
+  const { hash } = useLocation()
+  const { setAccount } = useAuth()
   const [params] = useSearchParams(),
     navigate = useNavigate(),
     [password, setPassword] = useState(''),
@@ -458,9 +461,15 @@ export function ResetPassword({ notify }) {
         setError('The passwords don’t match. Please re-enter them.')
         return
       }
-      await authApi.reset({ token: params.get('token'), password, confirm_password: confirm })
+      const token = new URLSearchParams(hash.slice(1)).get('token') || params.get('token')
+      if (!token) {
+        setError('Open the link in your reset email or request a new one.')
+        return
+      }
+      await authApi.reset({ token, password, confirm_password: confirm })
+      setAccount(null)
       notify('Password reset. Log in with your new password.')
-      navigate('/login')
+      navigate('/login', { replace: true })
     } catch (e) {
       setError(e.message)
     } finally {

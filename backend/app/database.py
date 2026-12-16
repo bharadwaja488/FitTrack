@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from queue import Empty, Full, LifoQueue
 from time import perf_counter
 import mysql.connector
 from flask import current_app, g, has_request_context
@@ -20,10 +21,62 @@ class TimedCursor:
         return getattr(self._cursor, name)
 
 
-def _connect():
+def init_database(app):
+    app.teardown_request(close_request_connection)
+    if not app.config["DB_REUSE_CONNECTIONS"]:
+        return
+
+    # Lazily retain at most one idle connection per Gunicorn thread. No
+    # connections are opened at import, startup, or before a worker forks.
+    idle = LifoQueue(maxsize=5)
+    app.extensions["fittrack_idle_connections"] = idle
+
+    @app.after_request
+    def release_connection(response):
+        if response.status_code < 400:
+            conn = g.pop("db_connection", None)
+            if conn is not None:
+                # Reset only after the response is sent. No request can check
+                # out this socket until the server has cleared session state.
+                response.call_on_close(lambda: _recycle(conn, idle))
+        return response
+
+
+def _recycle(conn, idle):
+    try:
+        conn.reset_session()
+        idle.put_nowait((perf_counter(), conn))
+    except Full:
+        conn.close()
+    except Exception:
+        # A disconnected server or unsupported reset must never leave a
+        # connection with session state available to the next user.
+        conn.close()
+
+
+def _checkout(idle):
+    while True:
+        try:
+            returned, conn = idle.get_nowait()
+        except Empty:
+            return None
+        try:
+            if perf_counter() - returned < 120 and conn.is_connected():
+                return conn
+        except mysql.connector.Error:
+            pass
+        conn.close()
+
+
+def _connect(scoped):
     cfg = current_app.config
     connect_started = perf_counter()
     try:
+        idle = current_app.extensions.get("fittrack_idle_connections")
+        if scoped and idle is not None:
+            conn = _checkout(idle)
+            if conn is not None:
+                return conn
         return mysql.connector.connect(
             host=cfg["DB_HOST"],
             port=cfg["DB_PORT"],
@@ -55,7 +108,7 @@ def connection(dictionary=True):
     scoped = has_request_context() and not getattr(g, "db_in_use", False)
     conn = g.pop("db_connection", None) if scoped else None
     if conn is None:
-        conn = _connect()
+        conn = _connect(scoped)
     if scoped:
         g.db_in_use = True
     try:
