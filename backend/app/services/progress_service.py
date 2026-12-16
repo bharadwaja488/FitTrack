@@ -12,13 +12,19 @@ def weight_change(records, days):
     days before the requested interval. Missing history stays unknown.
     """
     ordered = sorted(records, key=lambda row: row["recorded_at"])
+    return _ordered_change(ordered, days)
+
+
+def _ordered_change(ordered, days):
     if len(ordered) < 2:
         return None
     latest = ordered[-1]
     cutoff = latest["recorded_at"] - timedelta(days=days)
     earliest_acceptable = cutoff - timedelta(days=COMPARISON_GRACE_DAYS)
+    candidates = reversed(ordered)
+    next(candidates)  # Exclude the latest measurement itself without copying the history.
     baseline = next(
-        (row for row in reversed(ordered[:-1])
+        (row for row in candidates
          if earliest_acceptable <= row["recorded_at"] <= cutoff),
         None,
     )
@@ -28,9 +34,10 @@ def weight_change(records, days):
 
 
 def weight_trend(records):
+    ordered = sorted(records, key=lambda row: row["recorded_at"])
     return {
-        "weekly_weight_change_kg": weight_change(records, 7),
-        "monthly_weight_change_kg": weight_change(records, 30),
+        "weekly_weight_change_kg": _ordered_change(ordered, 7),
+        "monthly_weight_change_kg": _ordered_change(ordered, 30),
         "history_count": len(records),
     }
 
