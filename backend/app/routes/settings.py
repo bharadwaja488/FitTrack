@@ -1,5 +1,5 @@
 from flask import Blueprint, g, jsonify, request, session
-from ..auth import login_required
+from ..auth import csrf_token, login_required
 from ..services.account_service import change_password, delete_account
 
 bp = Blueprint("settings", __name__)
@@ -10,7 +10,9 @@ bp = Blueprint("settings", __name__)
 def password():
     if not change_password(g.account["account_id"], request.get_json(silent=True) or {}):
         return jsonify({"error": {"code": "not_found", "message": "Account not found."}}), 404
-    return jsonify({"data": {"password_updated": True}})
+    response = jsonify({"data": {"password_updated": True}})
+    response.headers["X-CSRF-Token"] = csrf_token()
+    return response
 
 
 @bp.delete("/settings/account")

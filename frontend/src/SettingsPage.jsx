@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { KeyRound, X } from 'lucide-react'
 import { PageTitle } from './UI'
-import { authApi, changePassword, deleteAccount } from './services/api'
+import { changePassword, deleteAccount } from './services/api'
 import { useAuth } from './AuthContext'
 export default function SettingsPage({ notify }) {
   const [form, setForm] = useState({ current_password: '', new_password: '', confirm_password: '' })
@@ -25,7 +25,11 @@ export default function SettingsPage({ notify }) {
       await changePassword(form)
       setForm({ current_password: '', new_password: '', confirm_password: '' })
       notify('Password updated')
-      await authApi.me().then((r) => setAccount(r.data.account))
+      setAccount((current) =>
+        current && current.account_id === account.account_id
+          ? { ...current, has_password: true }
+          : current,
+      )
     } catch (e) {
       setError(e.message)
     } finally {

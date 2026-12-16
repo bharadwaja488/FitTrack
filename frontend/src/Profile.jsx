@@ -15,6 +15,7 @@ const blankProfile = {
 }
 export default function ProfileEditor({ onboarding = false, notify }) {
   const { account, setAccount } = useAuth()
+  const initialName = useRef(account?.full_name || '')
   const navigate = useNavigate()
   const [form, setForm] = useState({ ...blankProfile, full_name: account?.full_name || '' })
   const [loading, setLoading] = useState(!onboarding)
@@ -31,7 +32,7 @@ export default function ProfileEditor({ onboarding = false, notify }) {
             setForm({
               ...blankProfile,
               ...profile,
-              full_name: profile.name ?? account?.full_name ?? '',
+              full_name: profile.name ?? initialName.current,
               age: String(profile.age ?? ''),
               height: String(profile.height ?? ''),
               weight: String(profile.weight ?? ''),
@@ -41,7 +42,7 @@ export default function ProfileEditor({ onboarding = false, notify }) {
         .catch((requestError) => setError(requestError.message))
         .finally(() => setLoading(false))
     }
-  }, [account?.full_name, onboarding])
+  }, [account?.account_id, onboarding])
 
   const change = (event) => {
     const { name, value } = event.target

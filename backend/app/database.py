@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from queue import Empty, Full, LifoQueue
 from time import perf_counter
 import mysql.connector
-from flask import current_app, g, has_request_context
+from flask import current_app, g, has_request_context, request
 
 
 class TimedCursor:
@@ -35,15 +35,20 @@ def init_database(app):
     def release_connection(response):
         if response.status_code < 400:
             conn = g.pop("db_connection", None)
+            cursor = g.pop("read_cursor", None)
             if conn is not None:
                 # Reset only after the response is sent. No request can check
                 # out this socket until the server has cleared session state.
-                response.call_on_close(lambda: _recycle(conn, idle))
+                response.call_on_close(lambda: _recycle(conn, cursor, idle))
         return response
 
 
-def _recycle(conn, idle):
+def _recycle(conn, cursor, idle):
     try:
+        if cursor is not None:
+            cursor.close()
+            if conn.in_transaction:
+                conn.rollback()
         conn.reset_session()
         idle.put_nowait((perf_counter(), conn))
     except Full:
@@ -54,30 +59,32 @@ def _recycle(conn, idle):
         conn.close()
 
 
-def _checkout(idle):
+def _checkout(idle, dictionary):
     while True:
         try:
             returned, conn = idle.get_nowait()
         except Empty:
             return None
         try:
-            if perf_counter() - returned < 120 and conn.is_connected():
-                return conn
+            # Connector/Python checks connectivity when opening the cursor.
+            # Retry only here, before any application SQL has been sent.
+            if perf_counter() - returned < 120:
+                return conn, conn.cursor(dictionary=dictionary)
         except mysql.connector.Error:
             pass
         conn.close()
 
 
-def _connect(scoped):
+def _open_cursor(scoped, dictionary):
     cfg = current_app.config
     connect_started = perf_counter()
     try:
         idle = current_app.extensions.get("fittrack_idle_connections")
         if scoped and idle is not None:
-            conn = _checkout(idle)
-            if conn is not None:
-                return conn
-        return mysql.connector.connect(
+            pair = _checkout(idle, dictionary)
+            if pair is not None:
+                return pair
+        conn = mysql.connector.connect(
             host=cfg["DB_HOST"],
             port=cfg["DB_PORT"],
             user=cfg["DB_USER"],
@@ -90,6 +97,11 @@ def _connect(scoped):
             ssl_verify_cert=cfg["DB_SSL_VERIFY_CERT"],
             ssl_verify_identity=cfg["DB_SSL_VERIFY_IDENTITY"],
         )
+        try:
+            return conn, conn.cursor(dictionary=dictionary)
+        except Exception:
+            conn.close()
+            raise
     finally:
         if has_request_context():
             g.database_connect_ms = getattr(g, "database_connect_ms", 0.0) + (perf_counter() - connect_started) * 1000
@@ -97,37 +109,48 @@ def _connect(scoped):
 
 def close_request_connection(_error=None):
     conn = g.pop("db_connection", None)
+    cursor = g.pop("read_cursor", None)
     if conn is not None:
-        conn.close()
+        try:
+            if cursor is not None:
+                cursor.close()
+        finally:
+            conn.close()
 
 
 @contextmanager
 def connection(dictionary=True):
-    # Authentication and the route can reuse the same TLS connection. A
-    # checked-out connection is never shared with nested calls or other requests.
+    # Sequential GET queries share one read snapshot for authentication and
+    # the requested data. Nested callers always get an independent connection.
     scoped = has_request_context() and not getattr(g, "db_in_use", False)
+    reading = scoped and request.method in {"GET", "HEAD"} and dictionary
     conn = g.pop("db_connection", None) if scoped else None
-    if conn is None:
-        conn = _connect(scoped)
+    cursor = g.pop("read_cursor", None) if scoped else None
     if scoped:
         g.db_in_use = True
     try:
-        cursor = conn.cursor(dictionary=dictionary)
-        try:
-            yield conn, TimedCursor(cursor)
-        finally:
+        if conn is None:
+            conn, cursor = _open_cursor(scoped, dictionary)
+        elif cursor is not None and not reading:
             cursor.close()
-        # Preserve the old transaction boundary, including for SELECTs.
-        if scoped and conn.in_transaction:
-            conn.rollback()
-    except Exception:
-        conn.rollback()
-        raise
-    else:
+            cursor = None
+        if cursor is None:
+            cursor = conn.cursor(dictionary=dictionary)
+        yield conn, TimedCursor(cursor)
+        if reading:
+            g.read_cursor = cursor
+        else:
+            cursor.close()
+            if scoped and conn.in_transaction:
+                conn.rollback()
         if scoped:
             g.db_connection = conn
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        raise
     finally:
         if scoped:
             g.db_in_use = False
-        if not scoped or g.get("db_connection") is not conn:
+        if conn is not None and (not scoped or g.get("db_connection") is not conn):
             conn.close()

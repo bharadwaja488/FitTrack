@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from flask.testing import FlaskClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app
@@ -127,7 +128,9 @@ def test_mysql_integration_accepts_only_explicitly_confirmed_test_database():
 
 
 @pytest.mark.skipif(os.getenv("FITTRACK_RUN_DB_TESTS") != "1", reason="Set FITTRACK_RUN_DB_TESTS=1 for the MySQL integration test")
-def test_two_accounts_cannot_read_or_write_each_others_fitness_data():
+@pytest.mark.parametrize("reuse", [False, True])
+def test_two_accounts_cannot_read_or_write_each_others_fitness_data(monkeypatch, reuse):
+    monkeypatch.setattr("app.Config.DB_REUSE_CONNECTIONS", reuse)
     try:
         test_db_config = build_test_database_config(os.environ)
     except ValueError as error:
@@ -137,6 +140,14 @@ def test_two_accounts_cannot_read_or_write_each_others_fitness_data():
     # Override every database connection value with explicit test-only values.
     # The application .env database is never a fallback.
     app.config.update(test_db_config)
+    # Buffer each response so the test client runs the WSGI close callbacks
+    # and a different account can actually reuse the previous connection.
+    class BufferedClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            kwargs["buffered"] = True
+            return super().open(*args, **kwargs)
+
+    app.test_client_class = BufferedClient
     clients = [app.test_client(), app.test_client()]
     password = "FitTrackIntegration2026"
     emails = [f"fittrack-test-{uuid.uuid4().hex}@example.com" for _ in clients]
@@ -167,6 +178,9 @@ def test_two_accounts_cannot_read_or_write_each_others_fitness_data():
                 client, name, email, mutate, find_account_id, account_ids, password,
             )
             assert login.json["data"]["account"]["account_id"] == account_ids[-1]
+            assert login.headers["X-CSRF-Token"] == client.get("/api/auth/csrf").json["data"]["csrf_token"]
+            if reuse:
+                assert app.extensions["fittrack_idle_connections"].qsize() == 1
         for client, name in zip(clients, ("Integration One", "Integration Two")):
             response = mutate(client, "put", "/api/profile", {
                 "full_name": name, "age": 31, "gender": "female", "height": 1.66,

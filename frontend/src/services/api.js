@@ -35,11 +35,14 @@ api.interceptors.request.use(async (config) => {
 api.interceptors.response.use(
   (res) => {
     if (res.config.method !== 'get') pending.clear()
-    if (
-      /\/auth\/(login|register|logout|reset-password)$/.test(res.config.url || '') ||
-      /\/settings\/(account|password)$/.test(res.config.url || '')
-    )
+    const path = res.config.url
+    if (path === '/auth/login' || path === '/settings/password') {
+      // Both operations rotate the session. Older backends still use the
+      // normal /auth/csrf bootstrap on the next write.
+      csrfToken = res.headers?.['x-csrf-token'] || null
+    } else if (['/auth/logout', '/auth/reset-password', '/settings/account'].includes(path)) {
       csrfToken = null
+    }
     return res.data
   },
   async (error) => {

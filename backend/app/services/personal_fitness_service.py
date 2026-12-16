@@ -82,16 +82,15 @@ def _record_values(values):
     ))
 
 
-def _record_by_id(account_id, record_id):
-    with connection() as (_, cur):
-        cur.execute(
-            "SELECT r.record_id,r.record_date,r.steps,r.distance,r.workout_minutes,r.calories_burned,"
-            "r.record_type,r.activity_type,r.workout_category,r.workout_name,r.notes "
-            "FROM fitness_records r JOIN users u ON u.user_id=r.user_id "
-            "WHERE u.account_id=%s AND r.record_id=%s",
-            (account_id, record_id),
-        )
-        row = cur.fetchone()
+def _record_by_id(cur, account_id, record_id):
+    cur.execute(
+        "SELECT r.record_id,r.record_date,r.steps,r.distance,r.workout_minutes,r.calories_burned,"
+        "r.record_type,r.activity_type,r.workout_category,r.workout_name,r.notes "
+        "FROM fitness_records r JOIN users u ON u.user_id=r.user_id "
+        "WHERE u.account_id=%s AND r.record_id=%s",
+        (account_id, record_id),
+    )
+    row = cur.fetchone()
     return _present_record(row) if row else None
 
 
@@ -108,8 +107,9 @@ def add_record(account_id, values):
             (profile["user_id"], *_record_values(values)),
         )
         record_id = cur.lastrowid
+        saved = _record_by_id(cur, account_id, record_id)
         conn.commit()
-    return _record_by_id(account_id, record_id)
+    return saved
 
 
 def update_record(account_id, record_id, values):
@@ -128,8 +128,9 @@ def update_record(account_id, record_id, values):
             "WHERE record_id=%s AND user_id=%s",
             (*_record_values(values), record_id, record["user_id"]),
         )
+        saved = _record_by_id(cur, account_id, record_id)
         conn.commit()
-    return _record_by_id(account_id, record_id)
+    return saved
 
 
 def delete_record(account_id, record_id):
