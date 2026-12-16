@@ -6,6 +6,7 @@ from time import perf_counter
 from werkzeug.exceptions import HTTPException
 
 from .config import Config, validate_security_config
+from .database import close_request_connection
 from .extensions import limiter, oauth
 from .auth import csrf_valid
 from .routes.auth import bp as auth_bp
@@ -19,6 +20,7 @@ from .routes.settings import bp as settings_bp
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
+    app.teardown_request(close_request_connection)
     validate_security_config(app.config)
     app.permanent_session_lifetime = timedelta(seconds=app.config["PERMANENT_SESSION_LIFETIME"])
 
