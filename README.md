@@ -1,21 +1,27 @@
-# FitTrack – Full-Stack Fitness & Health Tracker
+# FitTrack · Fitness dashboard
 
-**Live Demo:** [https://fittrack-pulse.vercel.app](https://fittrack-pulse.vercel.app)
-**GitHub Repository:** [https://github.com/bharadwaja488/FitTrack](https://github.com/bharadwaja488/FitTrack)
+[Open FitTrack](https://fittrack-pulse.vercel.app) · [Web setup](README_WEB.md) · [Activity tests](backend/tests/test_activity_tracking.py)
 
-FitTrack is a full-stack personal fitness and health tracking web application built with **React 18**, **Flask**, and **MySQL / TiDB Cloud**. It enables users to manage their health baseline (BMI, BMR, TDEE), set fitness goals, log daily steps, cardio, and workouts, track weight trends, and review paginated activity history with strict account-level data isolation.
+Track daily steps, workouts and weight against a personal goal. The project pairs a React dashboard with a Flask API and MySQL. The [original console version](#original-console-application) is still available.
 
-> **Note:** This repository also preserves the original Python/MySQL console application (`main.py` and `database.py`) in the [Original Console Application](#original-console-application) section below. For detailed web-only setup notes, see [README_WEB.md](README_WEB.md).
+![FitTrack preview cycling between the landing page and a sample activity dashboard](docs/screens/tour.gif)
 
----
+## Project notes
 
-## Screenshots
+I used AI to generate the implementation for this personal project. My learning focus is how a Python application changes when it has to serve multiple users.
+
+**Keeping activity histories separate.** A history request needs to return only the signed-in account’s records, even when the date range or page changes. The API takes the account ID from the session and applies it to the query. See the [authentication code](backend/app/auth.py) and [API tests](backend/tests/test_api.py).
+
+<details>
+<summary>View individual screenshots</summary>
 
 | Landing Page | Overview Dashboard |
 | :---: | :---: |
 | ![FitTrack Landing](docs/screens/landing.webp) | ![FitTrack Overview](docs/screens/overview.webp) |
 
 ---
+
+</details>
 
 ## Key Features
 
